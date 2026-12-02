@@ -72,7 +72,8 @@ async function run({ seed = 43, family = 'anthropic', selections = ['alpha', 'be
         return { name, description: declaration.description, parameters: declaration.parameters };
       });
       assert.ok(JSON.stringify(world.requests.at(-1).body).includes(`Synthetic phase ${selected}.`), 'fixture must change the real outgoing prompt');
-      assert.deepEqual(activeNames, selected === 'beta' ? ['beta', 'alpha'] : ['alpha']);
+      // Pi owns the active-tool order (1.7.0 keeps active tools in place and appends new ones); A2 compares against it.
+      assert.deepEqual([...activeNames].sort(), selected === 'beta' ? ['alpha', 'beta'] : ['alpha']);
       const entries = structuredClone(world.sessionManager.getEntries());
       const requestCount = world.requests.length;
       const relativePath = `.pi/prompt-snapshots/turn-${index}.json`;

@@ -8,7 +8,8 @@
     "node": ">=22.19"
   },
   "devDependencies": {
-    "@earendil-works/pi-codemode": "1.1.0",
+    "@earendil-works/pi-codemode": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
     "ajv": "^6.15.0"
   },
   "workspaces": [
