@@ -204,7 +204,8 @@ export async function fixture(t: TestContext, simTokensPerSecond = 100_000, pi =
 	});
 	await page.goto(`${origin}/?thread=${encodeURIComponent(threadId)}${pi ? "&pi=1" : ""}`);
 	const input = page.getByRole("textbox", { name: "Message the agent" });
-	await input.waitFor().catch((error) => { throw new Error(`${error.message}; page errors: ${JSON.stringify(errors)}; frames: ${JSON.stringify(received)}`); });
+	// First paint waits on the hub copy of a fresh thread (REBUILDING, then the node snapshot); loaded CI runners need more than the 1500 ms action budget.
+	await input.waitFor({ timeout: 15_000 }).catch((error) => { throw new Error(`${error.message}; page errors: ${JSON.stringify(errors)}; frames: ${JSON.stringify(received)}`); });
 	const enter = async (text: string) => { await input.fill(text); await input.press("Enter"); };
 	return { home, daemon, wire, threadId, page, input, enter, sent, received, reply, submit, errors, origin };
 }
