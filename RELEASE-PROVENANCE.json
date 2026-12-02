@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "sourceRepository": "HyperCarrier",
-  "sourceCommit": "db85b13fbcffff98406377d98ea70c6ec35ef521",
-  "sourceTree": "3e7e2e0f628ad864291eeb4f8e0468b3bd0a66cb",
+  "sourceCommit": "36e10962a54b58e3772c024a997961df40610df8",
+  "sourceTree": "58a39d3b2c7ae57828dc614d3ffff83593fe38a5",
   "sourceWorktreeDirty": false,
-  "exportContentSha256": "33e97f4349a9fd05ee713dc95cafd28818fd839f7f9389c345a2ce281cb2e369",
+  "exportContentSha256": "f8f1db06886eadbeb14476001b13ac32b4e39d0e24e15206feb39eeb4d7b0d8e",
   "exportManifestSha256": "3195ef69d705c2608849a155151e6f3a8bdde8208c7c2bf4ce146b04b2a250f4",
   "dependencies": [],
   "submodules": [
@@ -72,36 +72,36 @@
       "name": "packages/rarebit-durable",
       "path": "packages/rarebit-durable",
       "repository": "https://github.com/deephbz/rarebit-durable.git",
-      "commit": "8a23741fcbad48b214a71f7e6b7b30db1149f907",
-      "tree": "f1f8d56b4f0c89148106447501cc48407f88290a",
+      "commit": "d38d53b3d0182ef9d0287900b529bcadd373ca49",
+      "tree": "1bc764d411417bc295aabb3ba516d70090638e98",
       "identity": {
         "kind": "npm-package",
         "name": "@hypercarrier/rarebit-durable",
-        "version": "0.1.4"
+        "version": "0.1.5"
       }
     },
     {
       "name": "packages/auto-compact-durable",
       "path": "packages/auto-compact-durable",
       "repository": "https://github.com/deephbz/auto-compact-durable.git",
-      "commit": "d8b0d62aa2b2916c65f77cfebbce1c5eeea41ada",
-      "tree": "2eba05b1d4bcddb63825698108c0045739239444",
+      "commit": "68595f725096b3ad0ee3e2de1deeac25c65c4062",
+      "tree": "01648dd635a6f7160ed0095977153bd2c4d708ef",
       "identity": {
         "kind": "npm-package",
         "name": "@hypercarrier/auto-compact-durable",
-        "version": "0.1.4"
+        "version": "0.1.5"
       }
     },
     {
       "name": "packages/pi-team-durable",
       "path": "packages/pi-team-durable",
       "repository": "https://github.com/deephbz/pi-team-durable.git",
-      "commit": "ca7346e3f16b9b5c9ee7e10ff915f077dd0a4116",
-      "tree": "3454cd5ca29f20804e3c9215267cbba9b45111ea",
+      "commit": "b4eaacee0e37fb1d2fa2e5269646109634f6c5ac",
+      "tree": "12feeb022b164202397e562667b9090cca79eb31",
       "identity": {
         "kind": "npm-package",
         "name": "@hypercarrier/pi-team-durable",
-        "version": "0.1.0-rc.5"
+        "version": "0.1.0-rc.6"
       }
     }
   ],
