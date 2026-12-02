@@ -30,6 +30,8 @@ test("Rarebit late reveal does not steal newer Composer focus", async (t) => {
   const [engine, type, path] = ENGINES[0]!;
   const page = await open(t, engine, type, path(), { route: "#/h/devbox/t/pi%3Asess-asks?e=asks-u40" });
   const queued: (() => void)[] = [];
+  // Hold Rarebit snapshots only until the Composer has focus; a snapshot that arrives after the release (a resubscribe on a slow runner) passes through.
+  let released = false;
   let intercepted!: () => void;
   const sawRarebit = new Promise<void>((resolve) => { intercepted = resolve; });
   await page.routeWebSocket("**/ws", (ws) => {
@@ -37,7 +39,7 @@ test("Rarebit late reveal does not steal newer Composer focus", async (t) => {
     ws.onMessage((raw) => server.send(raw));
     server.onMessage((raw) => {
       const frame = JSON.parse(String(raw));
-      if (frame.t === "snap" && Array.isArray(frame.value?.items)) {
+      if (!released && frame.t === "snap" && Array.isArray(frame.value?.items)) {
         queued.push(() => ws.send(raw));
         intercepted();
       } else ws.send(raw);
@@ -51,7 +53,8 @@ test("Rarebit late reveal does not steal newer Composer focus", async (t) => {
   const composer = page.locator('[data-region="composer"] textarea');
   await composer.focus();
   await composer.fill("keep focus");
-  for (const release of queued) release();
+  released = true;
+  for (const release of queued.splice(0)) release();
   await page.locator('.panel [data-rarebit].rb-target').waitFor();
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-region="composer"] textarea')?.value === "keep focus");
