@@ -202,9 +202,10 @@ export async function fixture(t: TestContext, simTokensPerSecond = 100_000, pi =
 		socket.on("framesent", ({ payload }) => { sent.push(JSON.parse(String(payload))); for (const check of changed) check(); });
 		socket.on("socketerror", (message) => errors.push(message));
 	});
-	await page.goto(`${origin}/?thread=${encodeURIComponent(threadId)}${pi ? "&pi=1" : ""}`);
+	// Setup is bounded at 15 s: the page load and the first paint, which waits on the hub copy of a fresh thread
+	// (REBUILDING, then the node snapshot). Loaded CI runners need more than the 1500 ms action budget for both.
+	await page.goto(`${origin}/?thread=${encodeURIComponent(threadId)}${pi ? "&pi=1" : ""}`, { timeout: 15_000 });
 	const input = page.getByRole("textbox", { name: "Message the agent" });
-	// First paint waits on the hub copy of a fresh thread (REBUILDING, then the node snapshot); loaded CI runners need more than the 1500 ms action budget.
 	await input.waitFor({ timeout: 15_000 }).catch((error) => { throw new Error(`${error.message}; page errors: ${JSON.stringify(errors)}; frames: ${JSON.stringify(received)}`); });
 	const enter = async (text: string) => { await input.fill(text); await input.press("Enter"); };
 	return { home, daemon, wire, threadId, page, input, enter, sent, received, reply, submit, errors, origin };
