@@ -5,8 +5,10 @@ import { touchAxis } from "./touch-axis.ts";
 
 // DOM references belong only to the mounted reader; history stores entry IDs and offsets separately.
 // `fragment` names one rendered part of an entry (FRAGMENT), so a remounted fragment is found again.
-// `offset`: the anchor's top below the scroller's top, in the scroller's CSS px. The scroller can move on screen and its
-// display size can change (a zoom step) between capture and restore; the CSS offset from its own top still holds.
+// `offset`: the anchor's top below the scroller's top, in the scroller's CSS px. A restore keeps the anchor's screen line:
+// when chrome above the scroller appears or leaves (a history cue, an error box) and moves the scroller on screen between
+// capture and restore, the restore counts that move (`restorePlace`'s shift). A display-size change (a zoom step) keeps
+// the CSS offset from the scroller's own top instead: screen px then measure another layout.
 type Anchor = { id: string; offset: number; node?: HTMLElement; unique?: boolean; fragment?: string };
 export type ReadingPlace = { bottom: boolean; anchors: Anchor[] };
 type AnchorPolicy = "first-visible" | "reading-line";
@@ -14,6 +16,16 @@ type Options = { anchor?: HTMLElement | null; accept?: (node: HTMLElement) => bo
 
 /** The transcript reading line shared by anchor capture, the prompt rail and Find. */
 export const readingLine = (box: Pick<DOMRect, "top" | "height">) => box.top + box.height / 2;
+
+/** Where a scroller sat when a place was measured: its screen top (screen px) and its display scale (scaleOf). */
+type Screen = { top: number; scale: number };
+const screenOf = (el: HTMLElement): Screen => ({ top: el.getBoundingClientRect().top, scale: scaleOf(el) });
+/**
+ * How far `el` moved down on screen since `was`, in its CSS px: the shift that keeps an anchor's screen line (Anchor).
+ * A display-size change keeps the CSS offset instead, so it moves nothing.
+ */
+const screenMove = (el: HTMLElement, was: Screen) =>
+	Math.abs(scaleOf(el) - was.scale) < 0.001 ? toCss(el.getBoundingClientRect().top - was.top, el) : 0;
 
 /** The attribute that names one rendered part of an entry; the entry ID attribute keeps naming the entry. */
 const FRAGMENT = "data-fragment";
@@ -59,8 +71,9 @@ function followBottom(el: HTMLElement) {
 }
 
 /**
- * `shift`: how far the reader scrolled down since the capture, in scrollTop's CSS px; the anchor lands that much higher,
- * so the scroll stays. Rects are screen px; the anchor's CSS offset converts at `el`'s display size now.
+ * `shift`, in scrollTop's CSS px: how far the reader scrolled down since the capture, plus how far the scroller moved down
+ * on screen; the anchor lands that much higher in the scroller, so the scroll stays and the screen line holds. Rects are
+ * screen px; the anchor's CSS offset converts at `el`'s display size now.
  * Returns whether the requested place was reached. A successful restore replaces the old clamp coordinate.
  */
 export function restorePlace(el: HTMLElement, selector: string, attribute: string, place: ReadingPlace, shift = 0) {
@@ -193,8 +206,11 @@ export function useKeepPlace(
 	const actionPlace = useRef<ReadingPlace | undefined>(undefined);
 	/** Whether the view places the reader itself (a step, a toggle): the hook restores nothing until its `record`. */
 	const placing = useRef(false);
-	/** A place captured before a render that changes rows, with scrollTop then and the capture's options. */
-	const pending = useRef<{ place: ReadingPlace; top: number; options?: Options } | undefined>(undefined);
+	/**
+	 * A place captured before a render that changes rows, with the capture's options and, at the capture, scrollTop, the
+	 * scroller's screen top and its display scale (`screen`).
+	 */
+	const pending = useRef<{ place: ReadingPlace; top: number; screen: Screen; options?: Options } | undefined>(undefined);
 	const size = useRef({ width: 0, height: 0, screenTop: 0 });
 	const top = useRef(0);
 	/** The scroller's display scale (scaleOf) at the record. */
@@ -332,8 +348,11 @@ export function useKeepPlace(
 		const el = scroller.current;
 		if (!el) return;
 		// After a clamp, the reader's place is the record, not the clamped screen.
-		const place = !following() && clamp() && saved.current && !options ? saved.current : capturePlace(el, selector, attribute, following(), options);
-		pending.current = { place, top: el.scrollTop, options };
+		const kept = !following() && clamp() && saved.current && !options;
+		const place = kept && saved.current ? saved.current : capturePlace(el, selector, attribute, following(), options);
+		// The record's offsets measure the scroller where the record found it.
+		const screen = kept ? { top: size.current.screenTop, scale: scale.current } : screenOf(el);
+		pending.current = { place, top: el.scrollTop, screen, options };
 		actionPlace.current = place;
 		return place.anchors[0];
 	}, [scroller, selector, attribute, following, clamp]);
@@ -370,9 +389,8 @@ export function useKeepPlace(
 		if (!el || (el.clientWidth === size.current.width && el.clientHeight === size.current.height && el.getBoundingClientRect().top === size.current.screenTop)) return false;
 		if (moved()) { took(); return true; }
 		// Away readers keep the first surviving row at the same screen height when sibling chrome moves the viewport.
-		// A display zoom keeps the relative CSS place instead, as capturePlace promises.
-		const shift = Math.abs(scaleOf(el) - scale.current) < 0.001 ? toCss(el.getBoundingClientRect().top - size.current.screenTop, el) : 0;
-		const restored = saved.current && restorePlace(el, selector, attribute, saved.current, shift);
+		// A display zoom keeps the relative CSS place instead (Anchor).
+		const restored = saved.current && restorePlace(el, selector, attribute, saved.current, screenMove(el, { top: size.current.screenTop, scale: scale.current }));
 		// One render can resize the scroller and shrink its content (a run ends: the Composer shrinks while the live reply
 		// gives way to its entry). The restore then cannot reach the place, and a clamped reader keeps the record.
 		if (!restored && clamp()) size.current = { width: el.clientWidth, height: el.clientHeight, screenTop: el.getBoundingClientRect().top };
@@ -390,7 +408,7 @@ export function useKeepPlace(
 			const movement = moved();
 			cancelExtendOnUpwardMovement(el, movement);
 			const { options } = pending.current;
-			pending.current = { place: capturePlace(el, selector, attribute, following(), options), top: el.scrollTop, options };
+			pending.current = { place: capturePlace(el, selector, attribute, following(), options), top: el.scrollTop, screen: screenOf(el), options };
 			return;
 		}
 		// A layout-induced scroll event can arrive before ResizeObserver. It must not clear the old bottom pin.
@@ -416,8 +434,11 @@ export function useKeepPlace(
 			// A scroll whose event has not arrived yet is the reader's too. A clamp lands at the bottom and is no scroll.
 			const movement = moved();
 			cancelExtendOnUpwardMovement(el, movement);
-			const shift = atEnd(el, 0) || clamp() ? 0 : el.scrollTop - pending.current.top;
-			restored = restorePlace(el, selector, attribute, pending.current.place, shift);
+			const { place, top: from, screen: was } = pending.current;
+			const scrolled = atEnd(el, 0) || clamp() ? 0 : el.scrollTop - from;
+			// The same render can show or drop chrome above the scroller (the history cue leaves as its page lands): the read
+			// entry keeps its screen line, as `resized` keeps it when no capture is pending.
+			restored = restorePlace(el, selector, attribute, place, scrolled + screenMove(el, was));
 			pending.current = undefined;
 		} else if (!resized()) {
 			// A render that adds or drops rows above a reader away from the bottom (a paint window that slides as entries

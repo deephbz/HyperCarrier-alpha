@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, symlinkSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, createReadStream, realpathSync } from "node:fs";
+import { chmodSync, closeSync, constants, openSync, copyFileSync, symlinkSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, createReadStream, realpathSync } from "node:fs";
 import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -20,14 +20,13 @@ import { pathToFileURL } from "node:url";
 import { maintainHost, maintenanceLaunch, parseArcArgs } from "../src/arc/service/client.ts";
 import { piSource } from "../src/arc/service/source.ts";
 import { fingerprint, storeAnswer } from "../src/arc/core/construct.ts";
-import { blockingModel, controlRequest, fixture, managerClock, request, until } from "./arc-service-runtime-fixture.ts";
+import { blockingModel, controlRequest, fixture, managerClock, publishedPid, request, until } from "./arc-service-runtime-fixture.ts";
 
 test("Arc fixture: teardown settles managers and refuses later launches", async t => {
  const f = await fixture(t), started = join(f.dir, "manager-pid");
  writeFileSync(join(f.dir, "runner.mjs"), `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(started)}, String(process.pid)); setInterval(() => {}, 1000);`);
  const pending = assert.rejects(f.manage("ensure"), /Arc fixture is closed/);
- await until(() => existsSync(started), "manager did not start");
- const pid = Number(readFileSync(started, "utf8"));
+ const pid = await publishedPid(started, "manager did not start");
  await f.close(); await pending;
  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
  assert.equal(existsSync(f.dir), false);
@@ -44,11 +43,18 @@ for (const phase of ["module-import", "socket-bind"]) test(`Arc manager SIGKILL 
  import { Server as StartupServer } from 'node:net';
  if (import.meta.url.includes('/versions/')) { ${hold} }\n` + f.body);
  const pending = assert.rejects(f.manage("ensure"), /Arc fixture is closed/);
- await until(() => existsSync(entered), "launcher did not enter startup");
- const pid = Number(readFileSync(entered, "utf8"));
- t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} });
+ const pid = await publishedPid(entered, "launcher did not enter startup");
+ const guardian = Number(spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
+ assert.ok(guardian > 1, "the unready launcher must run under its startup guardian");
+ t.after(() => { for (const p of [guardian, pid]) { try { process.kill(p, "SIGKILL"); } catch {} } });
+ // The guardian reaps Node after the manager disappears; nothing promises it
+ // does so before fixture teardown returns. Hold it across teardown so the
+ // test proves the guardian, and only the guardian, ends the launcher.
+ process.kill(guardian, "SIGSTOP");
  await f.close(); await pending;
- assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "fixture completion must leave no unready launcher");
+ process.kill(pid, 0);
+ process.kill(guardian, "SIGCONT");
+ await until(() => { try { process.kill(pid, 0); return false; } catch (e: any) { return e.code === "ESRCH"; } }, "the startup guardian must reap its unready launcher after the manager dies");
 });
 
 test("Arc manager death during synchronous startup cannot leave teardown busy", { timeout: 15000 }, async t => {
@@ -61,8 +67,7 @@ test("Arc manager death during synchronous startup cannot leave teardown busy", 
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
  }\n` + f.body);
  const pending = assert.rejects(f.manage("ensure"));
- await until(() => existsSync(entered), "launcher did not enter synchronous startup");
- const pid = Number(readFileSync(entered, "utf8")); f.pids.add(pid);
+ const pid = await publishedPid(entered, "launcher did not enter synchronous startup"); f.pids.add(pid);
  process.kill(Number(readFileSync(managerPid, "utf8")), "SIGKILL");
  await pending;
  const stopped = await f.manage("stop", { timeoutMs: 10_000 });
@@ -252,9 +257,17 @@ async function blockedScan(t: any, silentDrain = false) {
  return { ...f, resident, reads, release };
 }
 
-test("Arc verification loop serves real status, manual admission and stop before its quantum bound", async t => {
+// The pump promises one event-loop turn between quanta (docs/arc.md). It does not
+// promise a reply that waits on the libuv threadpool within 64 turns: on a loaded
+// host a worker thread can lag a whole run. The gate holds the only worker for
+// the first run, so this case cannot depend on threadpool latency.
+test("Arc verification loop serves real control requests between quanta while replay work remains", async t => {
  const f = await fixture(t); blockingModel(f); mkdirSync(f.store, { recursive: true });
- const events = join(f.dir, "verification-order"), seam = "async function periodicStep(signal) {";
+ const events = join(f.dir, "verification-order"), seam = "async function periodicStep(signal) {", gate = join(f.dir, "threadpool-gate");
+ assert.equal(spawnSync("mkfifo", [gate]).status, 0);
+ // A writer open completes the held reader open. No reader means no hold to end.
+ let held = true; const release = () => { if (!held) return; held = false; try { closeSync(openSync(gate, constants.O_WRONLY | constants.O_NONBLOCK)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENXIO") throw error; } };
+ t.after(release);
  assert.ok(f.body.includes(seam));
  const command = (value: object) => JSON.stringify({ stamp: f.stamp, ...value });
  const injected = `
@@ -262,6 +275,7 @@ test("Arc verification loop serves real status, manual admission and stop before
   const n = globalThis.arcQuantum = (globalThis.arcQuantum ?? 0) + 1;
   fs.appendFileSync(${JSON.stringify(events)}, 'quantum:' + n + '\\n');
   if (n === 1) {
+   fs.open(${JSON.stringify(gate)}, 'r', (error, fd) => { if (!error) fs.close(fd, () => {}); });
    const net = await import('node:net');
    const send = (command) => new Promise((resolve, reject) => {
     const socket = net.createConnection(${JSON.stringify(serviceAddress(f.store))}); let body = '';
@@ -285,13 +299,18 @@ test("Arc verification loop serves real status, manual admission and stop before
   return true;
  `;
  writeFileSync(f.bundle, f.body.replace(seam, seam + injected));
- await f.manage("ensure");
- await until(() => existsSync(events) && /stop|error:/.test(readFileSync(events, "utf8")), "control requests did not finish during verification");
+ await f.manage("ensure", {}, false, { UV_THREADPOOL_SIZE: "1" });
+ await until(() => existsSync(events) && /quantum:64|stop|error:/.test(readFileSync(events, "utf8")), "the first verification run did not end");
+ release();
+ await until(() => /stop|error:/.test(readFileSync(events, "utf8")), "control requests did not finish during verification");
  const order = readFileSync(events, "utf8").trim().split("\n");
  assert.equal(order.some(line => line.startsWith("error:")), false, order.join(","));
  assert.ok(order.includes("status")); assert.ok(order.includes("manual")); assert.ok(order.includes("stop"));
- assert.equal(order.includes("quantum:64"), false, "real control replies must finish before the bounded verify loop ends");
  assert.ok(order.indexOf("status") < order.indexOf("manual") && order.indexOf("manual") < order.indexOf("stop"));
+ // A reply between two quanta of one run proves the yield. A pump without it
+ // serves the socket only after quantum 64.
+ const before = order.slice(0, order.indexOf("status")).filter(line => line.startsWith("quantum:")).length;
+ assert.ok(before >= 1 && before < 64 && order.includes(`quantum:${before + 1}`), `status must land inside the first run: ${order.join(",")}`);
  assert.equal((await f.manage("stop")).state, "stopped");
 });
 
@@ -875,10 +894,12 @@ for (const release of [false, true]) test(`Arc stop proves completion from the l
  writeFileSync(f.bundle, f.body.replace(marker, "for (const socket of sockets) socket.destroy(); " + (release ? marker : "Promise.resolve().catch")));
  const resident = await f.manage("ensure");
  const stopped = await f.manage("stop", { timeoutMs: release ? 10000 : 500 });
- assert.equal(stopped.state, release ? "stopped" : "running", "a lost control acknowledgement cannot replace the lifetime-lock proof");
+ // Without the lock proof, stop ends at its final status probe: `running` when the owner answers, `busy` when a loaded
+ // host misses the probe's 1 s budget. Both keep the owner; neither is `stopped`.
+ if (release) assert.equal(stopped.state, "stopped");
+ else assert.ok(["running", "busy"].includes(stopped.state), `a lost control acknowledgement cannot replace the lifetime-lock proof (state ${stopped.state})`);
  if (!release) {
-  assert.notEqual(stopped.state, "stopped", "a fresh observation does not prove stop completion");
-  assert.equal(stopped.pid, resident.pid); assert.equal(stopped.running, true);
+  if (stopped.state === "running") { assert.equal(stopped.pid, resident.pid); assert.equal(stopped.running, true); }
   assert.equal((await f.manage("status")).running, true, "the held owner remains alive");
  }
 });

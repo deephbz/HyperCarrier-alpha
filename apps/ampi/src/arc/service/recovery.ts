@@ -23,13 +23,13 @@ export async function probeRecoveryLock(store: string): Promise<"free" | "held" 
 // macOS evidence: lsof lists the openers of the lock inode; ps gives the owner,
 // start second and command. Open-file evidence never proves flock ownership,
 // so only an explicit `--force-unverified` stop signals from it.
-type MacProcess = { uid: number; zombie: boolean; start: string; command: string };
+type MacProcess = { uid: number; zombie: boolean; suspended: boolean; start: string; command: string };
 async function macProcess(pid: number): Promise<MacProcess | undefined> {
  try {
   const { stdout } = await exec("/bin/ps", ["-p", String(pid), "-o", "uid=", "-o", "stat=", "-o", "lstart=", "-o", "command="], { timeout: 2000, env: { ...process.env, LC_ALL: "C" } });
   const row = stdout.trim().match(/^(\d+)\s+(\S+)\s+(\w{3}\s+\w{3}\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(.*)$/);
   if (!row) throw new Error("Unreadable process row");
-  return { uid: Number(row[1]), zombie: row[2]!.startsWith("Z"), start: row[3]!.split(/\s+/).join(" "), command: row[4]! };
+  return { uid: Number(row[1]), zombie: row[2]!.startsWith("Z"), suspended: row[2]!.startsWith("T"), start: row[3]!.split(/\s+/).join(" "), command: row[4]! };
  } catch (error) { if ((error as { code?: unknown }).code === 1) return undefined; throw error; }
 }
 export type MacHolder = { kind: "found"; candidate: RecoveryCandidate } | { kind: "refused"; reason: string; pid?: number; pids?: number[] };
@@ -87,12 +87,14 @@ export async function inspectMacRecovery(store: string, host: string): Promise<M
 }
 /** macOS has no process handle: the start second and full command bind the PID between rechecks. */
 async function pinMacTarget(candidate: RecoveryCandidate, store: string): Promise<BoundRecoveryTarget | "gone" | undefined> {
- const same = async () => { const proc = await macProcess(candidate.pid); return Boolean(proc && !proc.zombie && proc.start === candidate.generation && proc.command === candidate.argv[0]); };
+ const current = async () => { const proc = await macProcess(candidate.pid); return proc && !proc.zombie && proc.start === candidate.generation && proc.command === candidate.argv[0] ? proc : undefined; };
+ const same = async () => Boolean(await current());
  try { if (!await same()) return "gone"; } catch { return undefined; }
  return {
   inspect: async () => { const holder = await settleMacHolder(() => inspectMacHolder(store)); return holder.kind === "found" && holder.candidate.pid !== candidate.pid ? { kind: "refused", reason: "the process or store changed", pid: candidate.pid } : holder; },
   signal: async signal => { try { process.kill(candidate.pid, signal); return { sent: true }; } catch (error) { return { sent: false, errno: String((error as { code?: unknown }).code ?? "unknown") }; } },
   ended: async () => !await same(),
+  suspended: async () => Boolean((await current())?.suspended),
   close: async () => {},
  };
 }
@@ -147,9 +149,16 @@ export async function recoverOwner(store: string, host: string, termMs: number, 
  const risk = "A Build that the signals interrupted may have charged a model call. Another Arc service may also have started a Build and charged one.";
  const sentLine = () => `Sent ${signals.join(" and ")}${signals.length === 1 ? " only" : ""}.`;
  const changed = () => signals.length ? refuse(`Recovery halted: pid ${candidate.pid} changed before the next signal.\n${sentLine()} AmPi cannot confirm that the old Arc service stopped.\n${risk}\nRun ampi arc stop --host ${host} again.`) : unverified("process identity changed before the next signal", candidate.pid);
- async function waitEnded(ms: number) {
+ // The SIGTERM grace lets the owner drain. A suspended owner cannot run its
+ // handler, so its grace ends at once and SIGKILL follows.
+ async function waitEnded(ms: number, drain: boolean) {
   const end = Date.now() + ms;
-  while (true) { if (await target.ended()) return true; if (Date.now() >= end) return false; await ports.wait(Math.min(50, end - Date.now())); }
+  while (true) {
+   if (await target.ended()) return true;
+   if (drain && await target.suspended()) return false;
+   if (Date.now() >= end) return false;
+   await ports.wait(Math.min(50, end - Date.now()));
+  }
  }
  try {
   for (const signal of ["SIGTERM", "SIGKILL"] as const) {
@@ -177,7 +186,7 @@ export async function recoverOwner(store: string, host: string, termMs: number, 
     return refuse(`Recovery halted: AmPi could not send SIGKILL to pid ${candidate.pid} (${sent.errno}).\nSent SIGTERM only. The Arc service is not stopped, and it still holds the lock.\n${risk}\nRestart the machine ${host}.`);
    }
    signals.push(signal);
-   if (await waitEnded(signal === "SIGTERM" ? termMs : killMs)) return terminated();
+   if (await waitEnded(signal === "SIGTERM" ? termMs : killMs, signal === "SIGTERM")) return terminated();
   }
   const final = observe(await target.inspect());
   if (final.kind !== "found" || !sameRecoveryCandidate(candidate, final.candidate)) return changed();

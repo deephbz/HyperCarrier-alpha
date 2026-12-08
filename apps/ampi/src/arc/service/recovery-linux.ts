@@ -41,6 +41,12 @@ async function procGeneration(proc: string, io = inspectionIO): Promise<string |
  if (!/^\d+$/.test(fields[19] ?? "") || !boot.trim()) throw new Error("Invalid process generation");
  return `linux:${boot.trim()}:${fields[19]}`;
 }
+// Job-control stop (T) and trace stop (t) keep a process from running any
+// signal handler until something resumes it.
+async function procSuspended(proc: string): Promise<boolean> {
+ const record = await readFile(join(proc, "stat"), "utf8");
+ return ["T", "t"].includes(record.slice(record.lastIndexOf(")") + 2).trim().split(/\s+/)[0]!);
+}
 export async function inspectLinuxRecovery(store: string, anchor?: ProcAnchor, io = inspectionIO): Promise<LinuxInspection> {
  const { readFile, readdir, stat, readlink } = io;
  const gaps = new Map<number, RecoveryVisibility["inaccessibleProcesses"][number]>();
@@ -124,7 +130,8 @@ print "ready $$ $fd\n";
 while(my $line=<STDIN>){chomp($line);last unless $line eq '0' || $line eq '15' || $line eq '9';my $result=syscall(424,$fd,int($line),0,0);print "$result ".int($!)."\n";}
 `;
 export type SignalReceipt = { sent: true } | { sent: false; errno: string };
-export type BoundRecoveryTarget = { inspect(): Promise<LinuxInspection>; signal(signal: "SIGTERM" | "SIGKILL"): Promise<SignalReceipt>; ended(): Promise<boolean>; close(): Promise<void> };
+/** `suspended` reports a stopped or traced target: it cannot handle SIGTERM until something resumes it. */
+export type BoundRecoveryTarget = { inspect(): Promise<LinuxInspection>; signal(signal: "SIGTERM" | "SIGKILL"): Promise<SignalReceipt>; ended(): Promise<boolean>; suspended(): Promise<boolean>; close(): Promise<void> };
 export async function pinRecoveryTarget(candidate: RecoveryCandidate, store: string): Promise<BoundRecoveryTarget | "gone" | undefined> {
  if (process.platform !== "linux" || !["x64", "arm64"].includes(process.arch)) return;
  const child = spawn("perl", ["-e", PIDFD, String(candidate.pid)], { stdio: ["pipe", "pipe", "ignore"] });
@@ -179,6 +186,10 @@ export async function pinRecoveryTarget(candidate: RecoveryCandidate, store: str
     if (!await live()) return true;
     try { return await procGeneration(proc) === undefined; }
     catch (error) { if (vanished(error) && !await live()) return true; throw error; }
+   },
+   async suspended() {
+    try { return await procSuspended(proc); }
+    catch (error) { if (vanished(error)) return false; throw error; }
    },
    close,
   };

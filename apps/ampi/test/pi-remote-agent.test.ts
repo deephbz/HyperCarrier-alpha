@@ -231,7 +231,9 @@ test("pi remote agent: a Team worker's pane closes like any pane, with or withou
 
 test("pi remote agent: spawn ledger and start outcomes", async (t) => {
 	const f = fixture();
-	const agent = Agent.start(f, { shellReadyMs: 600 });
+	// shellReadyMs is a wall-clock window, not a number of attempts. This agent keeps the production window, so a shell
+	// that reaches its prompt is started however slowly Herdr answers. The give-up case below uses a short window.
+	const agent = Agent.start(f);
 	t.after(() => agent.stop());
 	await agent.wait((x) => x.t === "agents" && x.agents.length > 0, "agents");
 
@@ -253,12 +255,18 @@ test("pi remote agent: spawn ledger and start outcomes", async (t) => {
 	// A new pane's shell is still starting: Herdr refuses, then accepts once the prompt is up. One pane, then started.
 	const startCalls = () => f.herdrCalls().filter((c) => c[0] === "agent" && c[1] === "start").length;
 	const startsBefore = startCalls();
-	f.setState({ ...f.state, startBusyCalls: 2 });
+	// Each busy reply takes 400 ms, as under load: the attempts together outlast a short window.
+	f.setState({ ...f.state, startBusyCalls: 2, startBusyDelayMs: 400 });
 	const late = await spawn(11, randomUUID());
 	assert.deepEqual([late.ok, late.evidence, startCalls() - startsBefore], [true, "started", 3]);
+	f.setState({ ...f.state, startBusyDelayMs: 0 });
 	// A shell that never reaches its prompt in shellReadyMs stays a refusal, and the pane is named.
+	const short = Agent.start(f, { shellReadyMs: 600 });
+	t.after(() => short.stop());
+	await short.wait((x) => x.t === "agents" && x.agents.length > 0, "agents");
 	f.setState({ ...f.state, startError: "agent_pane_busy" });
-	const busy = await spawn(5, busyRequestId);
+	const busy = await short.request({ t: "spawn", id: 5, requestId: busyRequestId, sessionId: busyRequestId, cwd: "/work", beside: "w1:p2", name: "x" });
+	short.stop();
 	assert.deepEqual([busy.ok, busy.error.code, typeof busy.pane], [false, "agent_pane_busy", "string"]);
 	assert.match(busy.error.message, /after 1 s; its shell never reached an idle prompt/);
 	f.setState({ ...f.state, startError: "agent_start_timeout" });
@@ -404,6 +412,36 @@ test("pi remote agent: a response overtakes queued Session bytes at a frame boun
 	const size = statSync(f.sessionA).size;
 	await agent.wait((x) => x.t === "chunk" && x.path === f.sessionA && x.offset + Buffer.byteLength(x.data) === size, "last byte", 0, 30_000);
 	assert.equal(tiled(agent.frames, f.sessionA), readFileSync(f.sessionA, "utf8"));
+	assert.equal(agent.child.exitCode, null, `agent alive; stderr: ${stderr()}`);
+});
+
+// Contract: docs/pi-backend.md / Arc frames. A status reports state whose receipt the hub already holds.
+// Failure seen: the arc-v2 contract test read status idle for a rebuild beside the previous receipt.
+test("pi remote agent: Arc frames keep their order when Session bytes are queued", async (t) => {
+	const f = fixture();
+	const line = `${JSON.stringify({ type: "message", text: "w".repeat(4000) })}\n`;
+	appendFileSync(f.sessionA, line.repeat(6000)); // ~24 MB: the pump fills its queue to the high-water mark
+	const { agent, stderr } = startPiped(f);
+	t.after(() => agent.stop());
+	// A synthetic relay emits one command's frames in the service relay's order: ack, then one poll's receipt and status.
+	const relay = `export function relay(_body, { emit }) { return { command(m) {
+		emit({ t: "arc.ack", requestId: m.requestId, result: { outcome: "accepted", buildId: "b1" } });
+		emit({ t: "arc.receipt", revision: 2, sessionRef: m.sessionRef, receipt: { asOfCount: 1 } });
+		emit({ t: "arc.status", generation: "g", seq: 1, service: {}, statuses: [{ sessionRef: m.sessionRef, buildId: "b1", state: "idle" }], scheduled: [] });
+	}, async close() {} }; }`;
+	agent.send({ t: "arc.bundle", bundle: relay, known: {} });
+	await agent.wait((x) => x.t === "chunk" && x.path === f.sessionA, "first chunk", 0, 30_000);
+	agent.child.stdout!.pause(); // hold: the agent's stdout write blocks and Session frames stay queued
+	const paused = agent.frames.length;
+	await new Promise((r) => setTimeout(r, 1500));
+	agent.send({ t: "arc.request", requestId: "r1", sessionRef: "pi:sess-a", kind: "rebuild", requester: "test" });
+	await new Promise((r) => setTimeout(r, 500)); // the relay emits while Session frames wait
+	agent.child.stdout!.resume();
+	const status = await agent.wait((x) => x.t === "arc.status", "arc.status", paused, 30_000);
+	const receipt = await agent.wait((x) => x.t === "arc.receipt", "arc.receipt", paused, 30_000);
+	assert.ok(agent.frames.indexOf(receipt) < agent.frames.indexOf(status), "the receipt arrives before the status that reports it");
+	const ahead = agent.frames.slice(paused, agent.frames.indexOf(status)).filter((x) => x.t === "chunk").reduce((n, x) => n + Buffer.byteLength(x.data), 0);
+	assert.ok(ahead < 3 << 20, `${ahead} Session bytes arrived before the Arc status`);
 	assert.equal(agent.child.exitCode, null, `agent alive; stderr: ${stderr()}`);
 });
 

@@ -79,8 +79,11 @@ if (isMainThread && process.argv[2] === '_locked' && JSON.parse(process.argv[3])
    const active = [...managers];
    for (const [child] of active) child.kill("SIGKILL");
    await Promise.allSettled(active.map(([, ended]) => ended));
-   for (const pid of pids) { try { process.kill(pid, "SIGKILL"); } catch {} }
+   // kill(0) or kill(-1) would signal the test process group or every process of the user.
+   const invalid = [...pids].filter(pid => !Number.isInteger(pid) || pid <= 1);
+   for (const pid of pids) if (!invalid.includes(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
    await new Promise(r => setTimeout(r, 40)); rmSync(dir, { recursive: true, force: true });
+   if (invalid.length) throw new Error(`Arc fixture recorded invalid process IDs: ${invalid.join(", ")}`);
   })();
  }
  t.after(close);
@@ -90,6 +93,13 @@ if (isMainThread && process.argv[2] === '_locked' && JSON.parse(process.argv[3])
 export async function until(check: () => Promise<boolean> | boolean, message: string) {
  const end = Date.now() + 10000;
  while (!await check()) { if (Date.now() >= end) throw new Error(message); await new Promise(r => setTimeout(r, 30)); }
+}
+// A test writer publishes a PID with writeFileSync, which truncates before it
+// writes. Wait for the content, not for the file.
+export async function publishedPid(path: string, message: string) {
+ let pid = 0;
+ await until(() => { try { pid = Number(readFileSync(path, "utf8")); } catch { return false; } return Number.isInteger(pid) && pid > 1; }, message);
+ return pid;
 }
 export function managerClock(f: { dir: string }) {
  const address = join(f.dir, "manager-clock.sock"), preload = join(f.dir, "manager-clock.mjs");
@@ -113,7 +123,9 @@ export function blockingModel(f: Awaited<ReturnType<typeof fixture>>, loss = fal
 const fs=require('node:fs');
 if(process.argv[2]==='auth'){console.log('{"status":"ready"}');process.exit(0);}
 let body='';process.stdin.on('data',b=>body+=b);process.stdin.on('end',()=>{
- fs.appendFileSync(${JSON.stringify(calls)},'call\\n');fs.writeFileSync(${JSON.stringify(pid)},String(process.pid));
+ fs.appendFileSync(${JSON.stringify(calls)},'call\\n');
+ // Publish by rename: a reader never sees an empty or partial PID.
+ fs.writeFileSync(${JSON.stringify(pid)}+'.'+process.pid,String(process.pid));fs.renameSync(${JSON.stringify(pid)}+'.'+process.pid,${JSON.stringify(pid)});
  const timer=setInterval(()=>{
   if(!fs.existsSync(${JSON.stringify(release)}))return;clearInterval(timer);
   const data=JSON.parse(body.split('\\nAnswer rejected:')[0]),item=data.rarebits.at(-1),claim={text:'Review the work.',cites:[{id:item.id,quote:item.text}]};

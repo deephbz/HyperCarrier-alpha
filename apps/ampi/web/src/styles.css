@@ -1222,6 +1222,20 @@ details[open] > .disclosure::before,
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+/* A command the owner types into a pane: monospace on the text colour, beside its copy button. */
+.copy-command {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 6px 0;
+}
+.copy-command code {
+	color: var(--text);
+	user-select: all;
+}
+.err-box details {
+	margin-top: 6px;
+}
 /* An error box the reader can put away. */
 .err-box.dismissible {
 	display: flex;
