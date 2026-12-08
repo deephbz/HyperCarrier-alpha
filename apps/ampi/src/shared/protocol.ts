@@ -31,7 +31,7 @@ export type BrowserFrame =
 export type RequestFrame = { t: "req"; id: number; op: string; args?: unknown };
 export type ResponseFrame<V = unknown> =
 	| { t: "res"; id: number; ok: true; value?: V }
-	| { t: "res"; id: number; ok: false; error: { code: string; message: string; pane?: string; matches?: string[]; skew?: "page" } };
+	| { t: "res"; id: number; ok: false; error: { code: string; message: string; pane?: string; matches?: string[]; skew?: "page"; detail?: string; command?: string } };
 
 /** Open a subscription to a topic; the node answers with one `snap` and then `ops` frames until `unsub`. */
 export type SubscribeFrame = { t: "sub"; sid: number; topic: Topic };
@@ -265,7 +265,18 @@ export type RelaunchCheck = { activity: "idle" | "working" | "compacting" | "blo
  */
 export type ThreadRelaunched =
 	| { evidence: "checked"; check: RelaunchCheck }
-	| { evidence: "started" | "unknown"; pane: string; stopped: { pid: number; signal: string }; returned: string[]; delivered: string[]; dropped?: string[]; warning?: string; repeat?: boolean };
+	| {
+		evidence: "started" | "unknown";
+		pane: string;
+		stopped: { pid: number; signal: string };
+		returned: string[];
+		delivered: string[];
+		dropped?: string[];
+		warning?: string;
+		repeat?: boolean;
+		/** Who ran the start: Herdr, or AmPi typing it into the pane's shell because Herdr counted the pane busy. */
+		startedBy?: "herdr" | "shell";
+	};
 export interface ActionAck { via?: string; evidence?: string; entryId?: string; submission?: string; submissions?: ControlSubmission[] }
 /**
  * A Pi Session's slash commands, from its live control (packages/pi-hc-control README, Slash commands).

@@ -152,7 +152,7 @@ class HubClient {
 						this.skew = true;
 						this.#emit();
 					}
-					pending.reject(Object.assign(new Error(frame.error.message), { code: frame.error.code }));
+					pending.reject(Object.assign(new Error(frame.error.message), { code: frame.error.code, detail: frame.error.detail, command: frame.error.command }));
 				}
 				return;
 			}

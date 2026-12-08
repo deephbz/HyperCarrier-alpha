@@ -119,6 +119,31 @@ export function readingEntry(scroller: HTMLElement | null): string | undefined {
  return undefined;
 }
 
+/**
+ * The reader's place in `el` now, measured from the rendered user messages. The hook below keeps it as state; a key
+ * handler measures it on demand when that state is still empty (the hook waits a frame and on the scroller's mount).
+ */
+export function measurePromptPlace(el: HTMLElement, outline: ThreadOutline | undefined): PromptPlace {
+ const box = el.getBoundingClientRect();
+ const line = readingLine(box);
+ const inView = new Set<string>();
+ let current: HTMLElement | undefined;
+ let first: HTMLElement | undefined;
+ for (const user of el.querySelectorAll<HTMLElement>(".msg.user[data-entry]")) {
+  const r = user.getBoundingClientRect();
+  first ??= user;
+  if (r.bottom > box.top && r.top < box.bottom) inView.add(user.dataset.entry!);
+  if (r.top <= line) current = user;
+ }
+ const users = outline?.users ?? [];
+ let id = current?.dataset.entry;
+ // Above the first rendered prompt, the reader is in the answer to the outline's prompt before it.
+ if (!id && first) id = users[users.findIndex((u) => u.id === first.dataset.entry) - 1]?.id;
+ const text = (id && users.find((u) => u.id === id)?.firstLine) || (current?.querySelector("[data-quote-body]")?.textContent ?? current?.textContent ?? "").trim().split("\n")[0]!.slice(0, 120);
+ const scrolledPast = Boolean(id) && (!current || current.getBoundingClientRect().bottom < box.top + 4);
+ return { inView, current: id ? { id, text } : undefined, scrolledPast };
+}
+
 export function usePromptPlace(scroller: RefObject<HTMLElement | null>, outline: ThreadOutline | undefined, enabled: boolean): PromptPlace {
  const [place,setPlace] = useState(NO_PLACE);
  const outlineRef = useRef(outline);
@@ -129,24 +154,8 @@ export function usePromptPlace(scroller: RefObject<HTMLElement | null>, outline:
   let frame = 0;
   const measure = () => {
    frame = 0;
-   const box = el.getBoundingClientRect();
-   const line = readingLine(box);
-   const inView = new Set<string>();
-   let current: HTMLElement | undefined;
-   let first: HTMLElement | undefined;
-   for (const user of el.querySelectorAll<HTMLElement>(".msg.user[data-entry]")) {
-    const r = user.getBoundingClientRect();
-    first ??= user;
-    if (r.bottom > box.top && r.top < box.bottom) inView.add(user.dataset.entry!);
-    if (r.top <= line) current = user;
-   }
-   const users = outlineRef.current?.users ?? [];
-   let id = current?.dataset.entry;
-   // Above the first rendered prompt, the reader is in the answer to the outline's prompt before it.
-   if (!id && first) id = users[users.findIndex((u) => u.id === first.dataset.entry) - 1]?.id;
-   const text = (id && users.find((u) => u.id === id)?.firstLine) || (current?.querySelector("[data-quote-body]")?.textContent ?? current?.textContent ?? "").trim().split("\n")[0]!.slice(0, 120);
-   const scrolledPast = Boolean(id) && (!current || current.getBoundingClientRect().bottom < box.top + 4);
-   setPlace((p) => p.current?.id === id && p.current?.text === text && p.scrolledPast === scrolledPast && p.inView.size === inView.size && [...inView].every((x) => p.inView.has(x)) ? p : { inView, current: id ? { id, text } : undefined, scrolledPast });
+   const next = measurePromptPlace(el, outlineRef.current);
+   setPlace((p) => p.current?.id === next.current?.id && p.current?.text === next.current?.text && p.scrolledPast === next.scrolledPast && p.inView.size === next.inView.size && [...next.inView].every((x) => p.inView.has(x)) ? p : next);
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
   el.addEventListener("scroll", schedule, { passive: true });

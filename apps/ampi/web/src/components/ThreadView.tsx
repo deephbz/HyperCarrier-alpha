@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { CompanionScrollbar, PromptHeader, readingEntry, useFrameContinues, usePromptPlace, usePromptRail, useThreadOutline } from "./CompanionScrollbar.tsx";
+import { CompanionScrollbar, PromptHeader, measurePromptPlace, readingEntry, useFrameContinues, usePromptPlace, usePromptRail, useThreadOutline } from "./CompanionScrollbar.tsx";
 import { Composer, quoteDraft, type ComposerHandle } from "./Composer.tsx";
 import { QuoteSelection } from "./QuoteSelection.tsx";
 import { FormRow } from "./FormRow.tsx";
@@ -913,7 +913,16 @@ export function ThreadView({
 		if (event.target instanceof HTMLElement && isEditableTarget(event.target)) return;
 		event.preventDefault();
 		const focusGeneration = focusPlacement.capture();
-		navigate(href.thread(host, threadId, { entry: promptPlace.current?.id, panel: "rarebit" }), undefined, { focusGeneration });
+		// The reader's place, from the most to the least exact source:
+		// 1. the kept prompt place, which matches the prompt header the reader sees;
+		// 2. the place measured now: the kept place stays empty when the scroller mounts after the place hook first runs;
+		// 3. the entry at the reading line, when no prompt lies above it;
+		// 4. before the transcript renders, the place it is about to show, in the load precedence (D20): the place to
+		//    restore, then the reveal request, then the route's linked entry.
+		// Rarebit opens untargeted only when none of these exists.
+		const el = scroller.current;
+		const target = promptPlace.current?.id ?? (el ? measurePromptPlace(el, outline.outline).current?.id : undefined) ?? readingEntry(el) ?? restore.current?.id ?? want?.entry ?? entry;
+		navigate(href.thread(host, threadId, { entry: target, panel: "rarebit" }), undefined, { focusGeneration });
 	} : undefined);
 	const closeFind = () => { readerMoved(); find.close(); focusIntent("find.close"); };
 	// A reveal from elsewhere (a link, a prompt step, the rail) shows the full transcript.

@@ -42,7 +42,13 @@
 //   keys.followUp   key tokens that queue the typed text as a follow-up. Default ['alt+enter'].
 //   keys.interrupt  key tokens that interrupt a turn. Default ['esc'].
 //   agentStartMs    `herdr agent start --timeout` (default 30000); the process gets a few seconds more.
-//   shellReadyMs    how long a pane this agent just made may stay `agent_pane_busy` while its shell starts (default 15000)
+//   shellReadyMs    how long a pane this agent just made may stay `agent_pane_busy` while its shell starts, and how long a
+//                   relaunch asks again while Herdr's refusal stays the same (default 15000)
+//   shellSettleMs   typed start: how long the busy pane's shell must stay the same before AmPi types (default 1000)
+//   promptDrawMs    typed start: how long after the first screen change once Pi exited the shell may take to draw its
+//                   prompt; a later change means someone typed (default 1000)
+//   promptEndPattern typed start: a RegExp source the prompt row must match (default [❯$%#>➜λ»]$)
+//   terminalPattern typed start: a RegExp source for a terminal device (default ^/dev/(tty|pts/|console)); tests only
 //   relaunchStopMs  how long a relaunch waits for Pi to exit after SIGTERM (default 10000)
 //   relaunchControlMs  how long a relaunch waits for the new Pi's control socket (default 10000)
 const fs = require('fs');
@@ -95,6 +101,7 @@ const controlStatusMs = cfg.controlStatusMs ?? 500;
 const controlSubmitMs = cfg.controlSubmitMs ?? 130_000;
 const agentStartMs = cfg.agentStartMs ?? 30_000;
 const shellReadyMs = cfg.shellReadyMs ?? 15_000;
+const shellSettleMs = cfg.shellSettleMs ?? 1000;
 const relaunchStopMs = cfg.relaunchStopMs ?? 10_000;
 const relaunchControlMs = cfg.relaunchControlMs ?? 10_000;
 const keys = {
@@ -821,8 +828,11 @@ function herdrName(name) {
   return n || `pi-${Math.random().toString(36).slice(2, 8)}`;
 }
 const paneIdOf = (o) => (o && typeof o === 'object' && typeof o.pane_id === 'string' && o.pane_id) ? o.pane_id : null;
-// Refusals Herdr gives before it starts anything; every other failure after the pane exists proves nothing.
-const START_REFUSALS = ['herdr_unavailable', 'agent_pane_busy', 'pane_not_found', 'invalid_params', 'unsupported_agent_kind'];
+// Refusals Herdr gives before it types anything into the pane (Herdr 0.9.5 `agent.start`, src/app/agents.rs); every
+// other failure after the pane exists proves nothing. `pane_not_found` and `invalid_params` are older Herdr codes.
+const START_REFUSALS = ['herdr_unavailable', 'agent_pane_busy', 'agent_name_taken', 'agent_pane_not_found', 'agent_pane_unavailable',
+  'invalid_agent_name', 'invalid_agent_argument', 'invalid_agent_timeout', 'agent_start_input_failed', 'unsupported_agent_kind',
+  'pane_not_found', 'invalid_params'];
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 
 // Spawn ledger: one file per requestId, claimed atomically before the split and updated before each later Herdr
@@ -940,6 +950,7 @@ async function startInPane(name, pane, piArgs, readyMs) {
   for (const until = Date.now() + readyMs; ;) {
     start = await herdrCall(['agent', 'start', name, '--kind', 'pi', '--pane', pane, '--timeout', String(agentStartMs), '--', ...piArgs], agentStartMs + 5000);
     if (start.error?.code !== 'agent_pane_busy' || Date.now() >= until) break;
+    // A new pane's shell starts in well under a second: ask again soon. Relaunch's busy loop polls on its own clock.
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   if (start.error?.code === 'agent_pane_busy')
@@ -1118,6 +1129,12 @@ async function holdForRelaunch(file, hold, holdMs) {
   return { refused: { code: RELAUNCHING.code, message: 'Pi is still relaunching; nothing was sent. Send again after Pi is back' } };
 }
 
+/**
+ * A foreground process's program name, as Herdr's detection reads it (herdr src/detect/mod.rs: argv0, else the name).
+ * Herdr on macOS reports `argv0`; on Linux it reports only `argv`, `cmdline` and `name`. A login shell's `-` is dropped.
+ */
+const procName = (x) => path.basename(String(x?.argv0 ?? x?.argv?.[0] ?? x?.name ?? '')).replace(/^-/, '');
+
 /** Launch flags a relaunch does not repeat: everything after `pi` but the Session selection. */
 function droppedFlags(args) {
   const tokens = String(args || '').split(/\s+/).filter(Boolean);
@@ -1134,7 +1151,7 @@ function droppedFlags(args) {
 
 /**
  * What the pane runs now: the bound Pi process, its control, and what a stop would lose. Sends nothing.
- * Pi is the pane's foreground process (argv0 `pi`, the foreground process group); its shell must outlive it, or the
+ * Pi is the pane's foreground process (named `pi`, the foreground process group); its shell must outlive it, or the
  * pane would close with Pi. A live control for the file must belong to that process: any other is a second writer.
  */
 async function inspectPane(msg, file) {
@@ -1144,7 +1161,7 @@ async function inspectPane(msg, file) {
   if (info.error) return { error: info.error.code === 'herdr_failed' && /unrecognized|unexpected|subcommand|invalid/i.test(info.error.message) ? ['herdr_outdated', 'this Herdr has no `pane process-info`; update Herdr on this Host'] : [info.error.code, info.error.message] };
   const p = info.value.process_info ?? info.value;
   const fg = Array.isArray(p.foreground_processes) ? p.foreground_processes : [];
-  const isPi = (x) => Number.isInteger(x?.pid) && typeof x.argv0 === 'string' && path.basename(x.argv0) === 'pi';
+  const isPi = (x) => Number.isInteger(x?.pid) && procName(x) === 'pi';
   const pi = fg.find((x) => isPi(x) && x.pid === p.foreground_process_group_id) ?? fg.find(isPi);
   if (!pi) return { error: ['not_pi', 'AmPi cannot find the Pi process in this pane'] };
   if (!Number.isInteger(p.shell_pid) || p.shell_pid === pi.pid) return { error: ['no_shell', 'Pi is the only process in this pane, so it cannot start again there'] };
@@ -1207,6 +1224,223 @@ async function waitFor(pred, ms) {
     await sleep(100);
   }
 }
+/**
+ * Start Pi on `file` in the pane it just left, deciding before `deadline`. Herdr starts an agent only in a pane it has
+ * released the stopped agent from, and only while the shell is the sole foreground process. Herdr releases the stopped
+ * agent (its name: agent_name_taken for this pane; its identity: agent_pane_busy) on a later detection pass, so both
+ * refusals are transient for a while: ask again until the same refusal has lasted `shellReadyMs`, or until the deadline.
+ * A busy pane whose shell passes inspectShell for `shellSettleMs`, with a proven empty prompt, gets the typed start
+ * (fallback below). Herdr is asked at most twice a second.
+ * Returns { start } (Herdr's answer) | { typed } | { refused: { reason, plain, raw } }.
+ */
+async function restartInPane(rec, file, deadline) {
+  let key = null, since = 0;
+  for (;;) {
+    const start = await herdrCall(['agent', 'start', rec.name, '--kind', 'pi', '--pane', rec.pane, '--timeout', String(agentStartMs), '--', '--session', file], agentStartMs + 5000);
+    const e = start.error;
+    if (!e) return { start };
+    const raw = `${e.code}: ${e.message}`;
+    // Herdr checks the name before the pane: a name the stopped agent in this pane still holds is not released yet.
+    const heldHere = e.code === 'agent_name_taken' && String(e.message).includes(`pane_id=${rec.pane} `);
+    if (e.code !== 'agent_pane_busy' && !heldHere)
+      return START_REFUSALS.includes(e.code) ? { refused: { reason: 'herdr_refused', plain: 'Herdr refused to start Pi in the pane', raw } } : { start };
+    const state = heldHere
+      ? { key: 'held', reason: 'herdr_not_released', plain: 'Herdr still holds the agent name of the stopped Pi' }
+      : await inspectShell(rec.pane);
+    const now = Date.now();
+    if (state.key !== key) { key = state.key; since = now; }
+    let why = state;
+    if (state.eligible && now - since >= shellSettleMs) {
+      const proof = promptProof(file, now);
+      if (proof.refused) return { refused: { ...proof.refused, raw } };
+      if (proof.prompt !== undefined) {
+        const typed = await typeStart(rec, file, state, proof);
+        return typed.refused ? { refused: { ...typed.refused, raw } } : typed;
+      }
+      why = proof.pending;
+    }
+    if (now - since >= shellReadyMs) return { refused: { ...why, raw } };
+    if (now >= deadline) return { refused: { reason: 'host_slow', plain: 'too little time was left to start Pi', raw } };
+    await sleep(500);
+  }
+}
+/** `pi --session <file>` as the owner types it into the pane's shell: the path single-quoted when it needs quoting. */
+const PLAIN_ARG = /^[A-Za-z0-9_./:@%+=,-]+$/;
+const startCommand = (file) => `pi --session ${PLAIN_ARG.test(file) ? file : `'${file.replace(/'/g, `'\\''`)}'`}`;
+
+// ---- Typed start (fallback) ----
+// Herdr 0.9.5 starts an agent only where the shell is the sole foreground process (src/platform/mod.rs). A shell helper
+// in the shell's own process group (zsh-histdb's sqlite3 coprocess) keeps the pane busy for the shell's life, so AmPi
+// types the start into a proven idle shell. Delete this section, its call in restartInPane, and the screen watch calls
+// in relaunchSteps and runRelaunch, when Herdr accepts a pane beside a helper that does not read the terminal (draft:
+// herdr-upstream-busy.md, pi-backend.md §5).
+
+const SHELLS = ['zsh', 'bash', 'fish'];
+const terminalRe = new RegExp(cfg.terminalPattern ?? '^/dev/(tty|pts/|console)');
+/** A process's open descriptors as { fd, name } (numeric fds only), or null when AmPi cannot read them. */
+function fdsOf(pid) {
+  if (process.platform === 'linux') {
+    try {
+      return Promise.resolve(fs.readdirSync(`/proc/${pid}/fd`).map((fd) => {
+        try { return { fd: Number(fd), name: fs.readlinkSync(`/proc/${pid}/fd/${fd}`) }; } catch { return null; }
+      }).filter(Boolean));
+    } catch { return Promise.resolve(null); }
+  }
+  // `lsof -Fn`: `p<pid>`, then per descriptor `f<fd>` and usually `n<name>` (a pipe may have none).
+  return new Promise((resolve) => cp.execFile('lsof', ['-a', '-p', String(pid), '-Fn'], { timeout: 3000 }, (err, stdout) => {
+    const fds = [];
+    for (const l of String(stdout || '').split('\n')) {
+      if (l.startsWith('f')) fds.push({ fd: /^\d+$/.test(l.slice(1)) ? Number(l.slice(1)) : NaN, name: '' });
+      else if (l.startsWith('n') && fds.length) fds[fds.length - 1].name = l.slice(1);
+    }
+    const numbered = fds.filter((x) => Number.isInteger(x.fd));
+    resolve(numbered.length ? numbered : null);
+  }));
+}
+/** The pane's last screen lines: a change there (a prompt redraw, typed text) restarts the settle wait. */
+async function screenTail(pane) {
+  const r = await herdrRun(['pane', 'read', pane, '--source', 'recent-unwrapped', '--lines', '5'], 5000);
+  return r.err ? '?' : String(r.stdout).trimEnd();
+}
+/**
+ * The pane's shell while Herdr refuses it as busy. `eligible`: the shell owns the terminal (the foreground process group
+ * is the shell's), it is zsh, bash or fish, and no other member of that group reads the pane's terminal. A member reads
+ * it when its fd 0 or any fd above 2 is one of the shell's terminal devices or any terminal device (`/dev/tty`
+ * included). A zle widget runs with the shell's fd 0 on /dev/null and its terminal on fd 10 or 11, so AmPi takes the
+ * shell's terminals from all its fds. zsh-histdb's sqlite3 reads a pipe and passes. Otherwise `reason` and `plain` name
+ * the state. `key` names the members and the screen tail.
+ */
+async function inspectShell(pane) {
+  const busy = { reason: 'herdr_pane_busy', plain: 'Herdr still counts the pane as busy' };
+  const info = await herdrCall(['pane', 'process-info', '--pane', pane], 5000);
+  if (info.error) return { key: `error|${info.error.code}`, ...busy };
+  const p = info.value.process_info ?? info.value;
+  const fg = Array.isArray(p.foreground_processes) ? p.foreground_processes.filter((x) => Number.isInteger(x?.pid)) : [];
+  const key = `${fg.map((x) => x.pid).sort((a, b) => a - b).join(',')}|${await screenTail(pane)}`;
+  const state = (reason, plain) => ({ key: `${key}|${reason}`, reason, plain });
+  if (!Number.isInteger(p.shell_pid) || p.foreground_process_group_id !== p.shell_pid) return state('shell_not_foreground', 'a program other than the shell holds the pane');
+  if (fg.some((x) => procName(x) === 'pi')) return state('pi_running', 'a Pi runs in the pane again');
+  const shell = fg.find((x) => x.pid === p.shell_pid);
+  if (!shell || !SHELLS.includes(procName(shell))) return state('shell_unsupported', `Herdr counts the pane as busy, and AmPi types a start only into ${SHELLS.join(', ')}`);
+  const others = fg.filter((x) => x.pid !== p.shell_pid);
+  if (!others.length) return { key, ...busy };
+  const shellFds = await fdsOf(p.shell_pid);
+  const terminals = new Set((shellFds ?? []).map((x) => x.name).filter((n) => terminalRe.test(n)));
+  if (!terminals.size) return state('shell_terminal_unknown', "AmPi cannot find the shell's terminal");
+  for (const x of others) {
+    const fds = await fdsOf(x.pid);
+    if (!fds) return state('helper_fds_unknown', `AmPi cannot read what ${procName(x)} (pid ${x.pid}) in the shell has open`);
+    const reads = fds.find((d) => (d.fd === 0 || d.fd > 2) && (terminals.has(d.name) || terminalRe.test(d.name)));
+    if (reads) return state('helper_reads_terminal', `${procName(x)} (pid ${x.pid}) in the shell reads the pane's terminal on fd ${reads.fd}`);
+  }
+  return { key, eligible: true, helpers: others.map((x) => `${procName(x)} pid ${x.pid}`).join(', ') };
+}
+/** Press one key in a pane. Herdr 0.9.5 `pane send-keys` prints nothing on success and an error envelope on refusal. */
+async function paneKey(pane, key) {
+  const r = await herdrCall(['pane', 'send-keys', pane, key], 5000);
+  return r.error?.code === 'herdr_malformed' ? {} : r;
+}
+/** The cursor row of a screen tail: its last line. */
+const rowOf = (tail) => tail.split('\n').pop().trimEnd();
+
+/**
+ * Screen watches by Session file. A relaunch starts one before it signals Pi and ends it with the run. The watch reads
+ * the pane's screen tail every 100 ms and keeps each distinct tail with the time AmPi first read it and `alive`: the
+ * stopped Pi still ran right after the read, so the tail is Pi's. A tail read after Pi exited is the shell's.
+ */
+const screenWatches = new Map();
+const promptDrawMs = cfg.promptDrawMs ?? 1000;
+const promptEndRe = new RegExp(cfg.promptEndPattern ?? '[❯$%#>➜λ»]$');
+/** Start the watch on `file`'s pane for the Pi `pid`; resolves after the first read, so that read is Pi's screen. */
+async function watchScreen(file, pane, pid) {
+  endScreenWatch(file);
+  const w = { samples: [], on: true };
+  screenWatches.set(file, w);
+  const read = async () => {
+    const r = await herdrRun(['pane', 'read', pane, '--source', 'recent-unwrapped', '--lines', '5'], 5000);
+    if (r.err || !w.on) return;
+    const tail = String(r.stdout).trimEnd(), alive = pidAlive(pid);
+    const last = w.samples.at(-1);
+    if (last?.tail !== tail) w.samples.push({ tail, at: Date.now(), alive });
+  };
+  await read();
+  void (async () => { while (w.on) { await sleep(100); await read(); } })();
+}
+function endScreenWatch(file) {
+  const w = screenWatches.get(file);
+  if (w) { w.on = false; screenWatches.delete(file); }
+}
+/**
+ * The proof that the pane's shell line is empty. A shell draws a fresh prompt with an empty line when Pi exits. The
+ * screen tails after the last one Pi showed belong to the shell. All must appear within `promptDrawMs` of the first: a
+ * slow prompt may draw in steps, but a later change is typed text. The last tail must hold `shellSettleMs` and end
+ * with a prompt character. Returns { prompt, tail } | { pending } (wait) | { refused } (never type in this run).
+ */
+function promptProof(file, now) {
+  const w = screenWatches.get(file);
+  if (!w) return { refused: { reason: 'no_prompt_proof', plain: 'AmPi did not watch the pane when Pi exited, so it cannot prove the shell line is empty' } };
+  let k = w.samples.length - 1;
+  while (k >= 0 && !w.samples[k].alive) k--;
+  const drawn = w.samples.slice(k + 1), last = drawn.at(-1);
+  if (!last) return { pending: { reason: 'no_prompt', plain: "AmPi did not see the pane's shell draw its prompt" } };
+  if (last.at - drawn[0].at > promptDrawMs) return { refused: { reason: 'shell_in_use', plain: "the pane's shell line changed after its prompt appeared; AmPi typed nothing" } };
+  if (now - last.at < shellSettleMs) return { pending: { reason: 'shell_not_settled', plain: "the pane's shell line kept changing" } };
+  const prompt = rowOf(last.tail);
+  if (!promptEndRe.test(prompt)) return { refused: { reason: 'prompt_unrecognized', plain: `the pane's last line does not end like a shell prompt ("${prompt.slice(-40)}"); AmPi typed nothing` } };
+  return { prompt, tail: last.tail };
+}
+/**
+ * Type `pi --session <file>` into the shell and press Enter. AmPi sends no ctrl+u: an untouched fresh prompt has an
+ * empty line (promptProof), and a vi-mode ctrl+u can leave text. AmPi types only when the screen tail is still the
+ * proven prompt, and presses Enter only when the row is the prompt, then spaces, then the command. Grey autosuggestion
+ * text may follow the command; Enter runs only the typed text. Otherwise backspaces remove exactly the typed text.
+ */
+async function typeStart(rec, file, shell, proof) {
+  if (!PLAIN_ARG.test(file)) return { refused: { reason: 'unsafe_path', plain: 'the Session path needs shell quoting, so AmPi did not type it' } };
+  const command = `pi --session ${file}`;
+  const keysFailed = (e) => ({ refused: { reason: 'keys_failed', plain: `Herdr did not send keys to the pane (${e})` } });
+  const untype = () => herdrCall(['pane', 'send-keys', rec.pane, ...Array(command.length).fill('backspace')], 5000);
+  if (await screenTail(rec.pane) !== proof.tail) return { refused: { reason: 'shell_in_use', plain: "the pane's shell line changed after its prompt appeared; AmPi typed nothing" } };
+  const typed = await herdrRun(fill(keys.typeArgv, { pane: rec.pane, text: command }), 5000);
+  const shows = (tail) => {
+    const row = rowOf(tail);
+    return row.startsWith(proof.prompt) && row.slice(proof.prompt.length).replace(/^ */, '').startsWith(command);
+  };
+  let ok = false;
+  if (!typed.err) for (const end = Date.now() + 2000; Date.now() < end && !(ok = shows(await screenTail(rec.pane))); await sleep(100));
+  if (!ok) {
+    await untype();
+    return typed.err ? keysFailed(errText(typed.err, typed.stdout, typed.stderr)) : { refused: { reason: 'shell_line_not_empty', plain: "the pane's shell line showed other text than the command; AmPi removed its own text and ran nothing" } };
+  }
+  const entered = await paneKey(rec.pane, 'enter');
+  if (entered.error && !entered.timedOut) {
+    await untype();
+    return keysFailed(`${entered.error.code}: ${entered.error.message}`);
+  }
+  return { typed: `Herdr counted the pane busy beside ${shell.helpers}` };
+}
+/** Herdr's detection shows a Pi agent in `pane` on the Session `file`. */
+async function herdrShowsPi(pane, file) {
+  const r = await herdrCall(['agent', 'get', pane], 5000);
+  const a = r.value?.agent;
+  return a?.agent === 'pi' && a.agent_session?.value === file;
+}
+/**
+ * The proof a Herdr start gives, after a typed start: Herdr shows Pi on this Session file in the pane, then the new
+ * control answers. Herdr names only the agents it starts, so AmPi gives the new Pi the stopped one's name back: Pi Team
+ * Bright finds a Worker's Herdr agent by that name (carrier-observation.ts, herdrCarrierName).
+ */
+async function proveTypedStart(rec, file, typed, ms) {
+  let ctl = null;
+  const shown = await waitFor(async () => await herdrShowsPi(rec.pane, file) && (!rec.oldNonce || !!(ctl = await newControl(file, rec.oldNonce, 0))), ms);
+  if (!shown) return { evidence: 'unknown', warning: `AmPi typed the start into the pane's shell (${typed}), but Herdr did not show Pi on this Session` };
+  const named = await herdrCall(['agent', 'rename', rec.pane, rec.name], 5000);
+  if (!named.error) return { evidence: 'started', ctl };
+  process.stderr.write(`remote-agent relaunch: herdr agent rename ${rec.pane} ${rec.name}: ${named.error.code}: ${named.error.message}\n`);
+  return { evidence: 'started', ctl, warning: `Herdr did not name the new Pi ${rec.name}, so Pi Team Bright cannot read its Herdr activity. Run \`herdr agent rename ${rec.pane} ${rec.name}\`.` };
+}
+// ---- end of typed start (fallback) ----
+
 /** The new Pi's control: live on the file, with another nonce than the stopped one. */
 async function newControl(file, oldNonce, ms) {
   let found = null;
@@ -1243,7 +1477,7 @@ async function relaunch(msg) {
 async function runRelaunch(msg, file) {
   if (relaunchActive.has(file)) return { ok: false, error: RELAUNCHING };
   relaunchActive.add(file);
-  try { return await relaunchSteps(msg, file); } finally { relaunchActive.delete(file); endHold(file, 'kept'); }
+  try { return await relaunchSteps(msg, file); } finally { relaunchActive.delete(file); endHold(file, 'kept'); endScreenWatch(file); }
 }
 
 async function relaunchSteps(msg, file) {
@@ -1279,6 +1513,7 @@ async function relaunchSteps(msg, file) {
     const queued = (now?.value?.submissions ?? []).filter((s) => s?.state === 'queued' && typeof s.submission === 'string')
       .map((s) => ({ submission: s.submission, text: String(s.text ?? ''), ...(s.expanded || s.truncated ? { expanded: true } : {}) }));
     save({ state: 'stopping', name: i.agent.name || herdrName(i.agent.label || path.basename(file, '.jsonl')), pid: i.pid, start: i.start, oldNonce, size, queued, dropped: i.dropped });
+    await watchScreen(file, rec.pane, i.pid);
     try { process.kill(i.pid, 'SIGTERM'); } catch (e) { if (e.code !== 'ESRCH') return abandon('stop_failed', `AmPi could not signal Pi: ${e.code || e.message}`); }
   } else holdSends(file, { oldNonce: rec.oldNonce ?? null, oldPid: rec.pid, until });
   if (rec.state === 'stopping') {
@@ -1299,7 +1534,7 @@ async function relaunchSteps(msg, file) {
     if (liveDescriptorFor(file)) return finish('refused', { ok: false, error: { code: 'already_running', message: 'another Pi opened this Session while it was stopped; AmPi started nothing' }, ...where(), ...outcome() });
     const info = await herdrCall(['pane', 'process-info', '--pane', rec.pane], 5000);
     const fg = info.value?.process_info?.foreground_processes;
-    if (Array.isArray(fg) && fg.some((x) => typeof x?.argv0 === 'string' && path.basename(x.argv0) === 'pi'))
+    if (Array.isArray(fg) && fg.some((x) => procName(x) === 'pi'))
       return finish('refused', { ok: false, error: { code: 'already_running', message: 'a Pi runs in the pane again; AmPi started nothing' }, ...where(), ...outcome() });
     if (left() < agentStartMs + 5000) {
       // The lock stays at `stopped`: a retry of this request starts Pi.
@@ -1307,15 +1542,20 @@ async function relaunchSteps(msg, file) {
       return { ok: false, error: { code: 'start_deferred', message: 'Pi stopped, but too little time was left to start it; a retry of this request starts it' }, ...where(), ...outcome() };
     }
     save({ state: 'starting' });
-    const start = await startInPane(rec.name, rec.pane, ['--session', file], Math.max(0, Math.min(shellReadyMs, left() - agentStartMs - 5000)));
-    if (start.error && START_REFUSALS.includes(start.error.code)) {
-      const cause = start.error.code === 'agent_pane_busy' ? 'the pane did not return to a shell prompt' : `${start.error.code}: ${start.error.message}`;
-      return finish('refused', { ok: false, error: { code: 'start_refused', message: `Pi stopped, but Herdr did not start it again: ${cause}`.slice(0, 300) }, ...where(), ...outcome() });
+    const restart = await restartInPane(rec, file, until - agentStartMs - 5000);
+    if (restart.refused) {
+      const { reason, plain, raw } = restart.refused;
+      return finish('refused', { ok: false, error: { code: 'start_refused', message: `Pi stopped and did not start again: ${plain}`, detail: `${reason}: ${raw}`.slice(0, 300), command: startCommand(file) }, ...where(), ...outcome() });
     }
+    if (restart.typed) {
+      const p = await proveTypedStart(rec, file, restart.typed, Math.max(0, Math.min(relaunchControlMs, left() - 1000)));
+      return finish(p.evidence, { ok: true, evidence: p.evidence, startedBy: 'shell', ...where(), ...outcome(), ...(p.ctl ? { nonce: p.ctl.descriptor.nonce } : {}), ...(p.warning ? { warning: p.warning.slice(0, 300) } : {}) });
+    }
+    const { start } = restart;
     const ctl = rec.oldNonce ? await newControl(file, rec.oldNonce, Math.max(0, Math.min(relaunchControlMs, left() - 1000))) : null;
     const evidence = start.error || (rec.oldNonce && !ctl) ? 'unknown' : 'started';
     const fact = start.error ? `${start.error.code}: ${start.error.message}` : rec.oldNonce && !ctl ? 'Herdr started Pi, but its control socket did not answer' : '';
-    return finish(evidence, { ok: true, evidence, ...where(), ...outcome(), ...(ctl ? { nonce: ctl.descriptor.nonce } : {}), ...(fact ? { warning: fact.slice(0, 300) } : {}) });
+    return finish(evidence, { ok: true, evidence, startedBy: 'herdr', ...where(), ...outcome(), ...(ctl ? { nonce: ctl.descriptor.nonce } : {}), ...(fact ? { warning: fact.slice(0, 300) } : {}) });
   }
   // `starting`: an earlier run asked Herdr to start Pi; its outcome is unknown. Never start a second Pi.
   const ctl = await newControl(file, rec.oldNonce ?? null, Math.max(0, Math.min(2000, left())));

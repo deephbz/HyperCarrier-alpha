@@ -869,10 +869,12 @@ for (const release of [false, true]) test(`Arc stop proves completion from the l
  writeFileSync(f.bundle, f.body.replace(marker, "for (const socket of sockets) socket.destroy(); " + (release ? marker : "Promise.resolve().catch")));
  const resident = await f.manage("ensure");
  const stopped = await f.manage("stop", { timeoutMs: release ? 10000 : 500 });
- assert.equal(stopped.state, release ? "stopped" : "running", "a lost control acknowledgement cannot replace the lifetime-lock proof");
+ // Without the lock proof, stop ends at its final status probe: `running` when the owner answers, `busy` when a loaded
+ // host misses the probe's 1 s budget. Both keep the owner; neither is `stopped`.
+ if (release) assert.equal(stopped.state, "stopped");
+ else assert.ok(["running", "busy"].includes(stopped.state), `a lost control acknowledgement cannot replace the lifetime-lock proof (state ${stopped.state})`);
  if (!release) {
-  assert.notEqual(stopped.state, "stopped", "a fresh observation does not prove stop completion");
-  assert.equal(stopped.pid, resident.pid); assert.equal(stopped.running, true);
+  if (stopped.state === "running") { assert.equal(stopped.pid, resident.pid); assert.equal(stopped.running, true); }
   assert.equal((await f.manage("status")).running, true, "the held owner remains alive");
  }
 });

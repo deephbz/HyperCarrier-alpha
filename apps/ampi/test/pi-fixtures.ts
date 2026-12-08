@@ -57,6 +57,8 @@ const opt = (name) => { const i = argv.indexOf(name); return i < 0 ? undefined :
 const paneOf = (id) => state.agents.find((x) => x.pane_id === id);
 const paneView = (p) => ({ pane_id: p.pane_id, workspace_id: p.workspace_id, tab_id: p.tab_id });
 const next = () => (state.seq = (state.seq || 0) + 1);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const piLive = (p) => !!(p.pi && alive(p.pi.pid));
 const [a, b, c] = argv;
 const KEY_NAMES = ["alt+enter", "esc", "enter"];
 if (a === "session" && b === "list") { if (state.sessionDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.sessionDelayMs); console.log(JSON.stringify({ sessions: [{ name: "default", running: true }] })); }
@@ -88,8 +90,63 @@ else if (a === "agent" && b === "get") {
   else reply({ text: "" });
 } else if (a === "pane" && b === "send-text") {
   log();
-  if (!paneOf(c)) refuse("pane_not_found", "no pane " + c);
+  const p = paneOf(c);
+  if (!p) refuse("pane_not_found", "no pane " + c);
+  // \`line\`: a shell's input line, split at the cursor. Text lands at the cursor.
+  if (p.line || !piLive(p)) { (p.line || (p.line = { left: "", right: "" })).left += argv[3]; save(); }
   reply({ text: "" });
+} else if (a === "pane" && b === "send-keys") {
+  log();
+  const p = paneOf(c);
+  if (!p) refuse("pane_not_found", "no pane " + c);
+  const line = p.line || (p.line = { left: "", right: "" });
+  for (const k of argv.slice(3)) {
+    // zsh kill-whole-line: ctrl+u empties the line on both sides of the cursor. \`viKeymap\`: zsh's viins ctrl+u
+    // (vi-kill-line) kills only text typed since insert mode began, which is none after the owner re-entered it.
+    if (k === "ctrl+u") { if (!state.viKeymap) { line.left = ""; line.right = ""; } }
+    else if (k === "backspace") line.left = line.left.slice(0, -1);
+    else if (k === "enter") {
+      // The shell runs the line (\`ran\` keeps it). \`pi --session <file>\` starts a fake Pi, which Herdr then detects (no name).
+      const cmd = (line.left + line.right).trim(), m = /^pi --session (\\S+)$/.exec(cmd);
+      (p.ran || (p.ran = [])).push(line.left + line.right);
+      p.line = { left: "", right: "" };
+      if (m && state.piBin) {
+        const child = require("child_process").spawn(process.execPath, [state.piBin, "--session", m[1]], { detached: true, stdio: "ignore", env: { ...process.env, FAKE_PI: JSON.stringify(state.piOpts || {}) } });
+        child.unref();
+        Object.assign(p, { pi: { pid: child.pid }, agent: "pi", agent_status: "idle", agent_session: { kind: "path", agent: "pi", value: m[1] } });
+        delete p.name;
+        // \`typedUndetected\`: Herdr's detection never sees the typed Pi.
+        if (state.typedUndetected) { delete p.agent; delete p.agent_status; delete p.agent_session; }
+      }
+    } else refuse("invalid_key", "unsupported key " + k);
+  }
+  save();
+  // Herdr 0.9.5 prints nothing when it sent the keys.
+} else if (a === "pane" && b === "read") {
+  // A pane shows Pi while Pi runs, then the shell's prompt and input line; \`recent-unwrapped\` joins wrapped rows.
+  // \`suggest\`: a history entry that zsh-autosuggestions draws after typed text it starts with. \`typeAfterExit\`: the
+  // owner types \`text\` into the shell \`delayMs\` after the first read that showed the prompt.
+  const p = paneOf(c);
+  if (!p) refuse("pane_not_found", "no pane " + c);
+  if (piLive(p)) { process.stdout.write(" pi  ~/work\\n\\n idle  esc to interrupt\\n"); process.exit(0); }
+  // Only a pane with \`typeAfterExit\` saves state on a read: a read's save could undo a concurrent \`agent start\`.
+  if (p.typeAfterExit && !p.exitSeenAt) { p.exitSeenAt = Date.now(); save(); }
+  if (p.typeAfterExit && Date.now() - p.exitSeenAt >= p.typeAfterExit.delayMs) {
+    (p.line || (p.line = { left: "", right: "" })).left += p.typeAfterExit.text;
+    delete p.typeAfterExit;
+    save();
+  }
+  const line = p.line || { left: "", right: "" };
+  const shown = line.left + line.right, grey = p.suggest && line.left && !line.right && p.suggest.startsWith(line.left) ? p.suggest.slice(line.left.length) : "";
+  process.stdout.write("~/work\\n\\u276f " + shown + grey + "\\n\\n");
+} else if (a === "agent" && b === "rename") {
+  log();
+  const p = paneOf(c);
+  if (!p) refuse("agent_not_found", "no agent " + c);
+  if (state.renameError) refuse(state.renameError, "fake rename error");
+  p.name = argv[3];
+  save();
+  reply({ agent: { name: p.name, pane_id: p.pane_id } });
 } else if (a === "pane" && b === "get") {
   const p = paneOf(c);
   if (!p) refuse("pane_not_found", "no pane " + c);
@@ -98,10 +155,15 @@ else if (a === "agent" && b === "get") {
   // A pane's \`pi\` is a live process the test or \`agent start\` made; without one, the shell is the foreground.
   const p = paneOf(opt("--pane"));
   if (!p) refuse("pane_not_found", "no pane");
-  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
   const pi = p.pi && alive(p.pi.pid) ? p.pi : null, shell = p.noShell && pi ? pi.pid : state.shellPid;
-  reply({ process_info: { pane_id: p.pane_id, shell_pid: shell, foreground_process_group_id: pi ? pi.pid : shell,
-    foreground_processes: pi ? [{ argv0: "pi", cwd: p.cwd, name: "node", pid: pi.pid }] : [{ argv0: "-zsh", cwd: p.cwd, name: "zsh", pid: shell }] } });
+  // \`shellHelpers\`: processes in the shell's process group (zsh-histdb's sqlite3). \`shellArgv0\` and
+  // \`foregroundGroup\` change the shell's name and the terminal's foreground process group.
+  const helpers = pi ? [] : (state.shellHelpers || []).map((h) => ({ argv0: h.argv0, cwd: p.cwd, name: h.argv0, pid: h.pid }));
+  reply({ process_info: { pane_id: p.pane_id, shell_pid: shell, foreground_process_group_id: pi ? pi.pid : state.foregroundGroup ?? shell,
+    // Herdr on Linux reports no argv0: \`linuxProcs\` gives that shape.
+    foreground_processes: (state.linuxProcs
+      ? (pi ? [{ argv: ["pi"], cmdline: "pi", cwd: p.cwd, name: "pi", pid: pi.pid }] : [{ argv: ["zsh"], cmdline: "zsh", cwd: p.cwd, name: "zsh", pid: shell }])
+      : (pi ? [{ argv0: "pi", cwd: p.cwd, name: "node", pid: pi.pid }] : [{ argv0: state.shellArgv0 ?? "-zsh", cwd: p.cwd, name: "zsh", pid: shell }, ...helpers])) } });
 } else if (a === "pane" && b === "list") {
   reply({ panes: state.agents.filter((p) => p.workspace_id === opt("--workspace")).map(paneView) });
 } else if (a === "pane" && b === "split") {
@@ -141,7 +203,12 @@ else if (a === "agent" && b === "get") {
   log();
   const p = paneOf(opt("--pane"));
   if (!p) refuse("pane_not_found", "no pane");
-  if (state.startError) refuse(state.startError, "fake start error");
+  if (state.startError) refuse(state.startError, state.startErrorMessage || "fake start error");
+  // Herdr checks the name first: until its detection releases the stopped agent, the pane still holds its name.
+  if (state.nameHeldCalls > 0) { state.nameHeldCalls--; save(); refuse("agent_name_taken", "agent name " + c + " is already used; candidates: terminal_id=t1 pane_id=" + p.pane_id + " workspace_id=" + p.workspace_id + " tab_id=t cwd=/work status=Idle"); }
+  // Herdr starts an agent only where the shell is the sole foreground process: a shell helper keeps the pane busy.
+  const piAlive = p.pi && (() => { try { process.kill(p.pi.pid, 0); return true; } catch { return false; } })();
+  if (!piAlive && (state.shellHelpers || []).length) refuse("agent_pane_busy", "agent target pane " + p.pane_id + " is not an available shell");
   // A new pane whose shell is still starting: Herdr refuses and runs nothing.
   if (state.startBusyCalls > 0) { state.startBusyCalls--; save(); refuse("agent_pane_busy", "agent target pane is not an available shell"); }
   if (state.startDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.startDelayMs);

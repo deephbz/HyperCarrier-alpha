@@ -4,8 +4,8 @@ import "./bound.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { controlStamp } from "../src/shared/build.ts";
 import { SCHEMA as CONTROL_PROTOCOL } from "@hypercarrier/pi-hc-control/endpoint";
@@ -158,6 +158,18 @@ test("pi relaunch: stops Pi in its pane and starts it on the same Session file; 
 	assert.equal(r.log().filter((x) => x.ev === "term").length, 1, "a repeat stops nothing");
 });
 
+test("pi relaunch: Herdr on Linux names processes without argv0; Pi is still found and relaunched", async (t) => {
+	const r = await rig(t);
+	const old = await r.pi();
+	const s = r.f.state;
+	s.linuxProcs = true;
+	r.f.setState(s);
+	const ack = await relaunch(r);
+	assert.equal(ack.ok, true, JSON.stringify(ack.error));
+	assert.equal(ack.evidence, "started");
+	assert.deepEqual(ack.stopped, { pid: old.pid, signal: "SIGTERM" });
+});
+
 test("pi relaunch: refusals before the stop send no signal and leave no answer", async (t) => {
 	const r = await rig(t, { pi: { idle: false } });
 	const old = await r.pi();
@@ -266,9 +278,244 @@ test("pi relaunch: queued submissions settle from the Session file; stop_timeout
 		const ack = await relaunch(r);
 		assert.equal(ack.ok, false);
 		assert.equal(ack.error.code, "start_refused");
-		assert.match(ack.error.message, /^Pi stopped, but Herdr did not start it again/);
+		assert.equal(ack.error.message, "Pi stopped and did not start again: Herdr refused to start Pi in the pane");
+		assert.equal(ack.error.detail, "herdr_refused: invalid_params: fake start error");
+		assert.equal(ack.error.command, `pi --session ${resolve(r.f.sessionB)}`);
 		assert.equal(ack.stopped.signal, "SIGTERM");
 		assert.deepEqual(locks(r), []);
+	});
+});
+
+const piStarts = (r: Rig) => r.log().filter((x) => x.ev === "start").length;
+
+test("pi relaunch: a Herdr start refusal before any input is start_refused, never evidence unknown", async (t) => {
+	for (const [code, message] of [
+		["agent_name_taken", "agent name w1:p1 is already used; candidates: terminal_id=t9 pane_id=w9:p9 workspace_id=w9 tab_id=t cwd=/x status=Idle"],
+		["agent_pane_not_found", "agent target pane w1:p1 not found"],
+		["agent_start_input_failed", "pty closed"],
+	]) {
+		await t.test(code, async (t) => {
+			const r = await rig(t);
+			await r.pi();
+			const s = r.f.state;
+			Object.assign(s, { startError: code, startErrorMessage: message });
+			r.f.setState(s);
+			const ack = await relaunch(r);
+			assert.equal(ack.ok, false, JSON.stringify(ack));
+			assert.equal(ack.error.code, "start_refused");
+			assert.equal(ack.error.detail, `herdr_refused: ${code}: ${message}`);
+			assert.equal(piStarts(r), 1, "no second Pi");
+			assert.deepEqual(locks(r), []);
+		});
+	}
+	await t.test("the stopped Pi still holds its name in this pane: Herdr releases it later, and the start is retried", async (t) => {
+		const r = await rig(t, { cfg: { shellReadyMs: 3000 } });
+		await r.pi();
+		const s = r.f.state;
+		s.nameHeldCalls = 3;
+		r.f.setState(s);
+		const ack = await relaunch(r);
+		assert.equal(ack.ok, true, JSON.stringify(ack.error));
+		assert.equal(ack.evidence, "started");
+		assert.equal(r.starts().length, 4);
+		assert.equal(piStarts(r), 2);
+	});
+	await t.test("Herdr keeps the pane busy: after shellReadyMs the refusal names the cause and gives the command", async (t) => {
+		const r = await rig(t, { cfg: { shellReadyMs: 1500 } });
+		await r.pi();
+		const s = r.f.state;
+		Object.assign(s, { shellHelpers: [{ pid: process.pid, argv0: "sqlite3" }], shellArgv0: "-sh" });
+		r.f.setState(s);
+		const ack = await relaunch(r);
+		assert.equal(ack.ok, false, JSON.stringify(ack));
+		assert.equal(ack.error.code, "start_refused");
+		assert.equal(ack.error.message, "Pi stopped and did not start again: Herdr counts the pane as busy, and AmPi types a start only into zsh, bash, fish");
+		assert.match(ack.error.detail, /^shell_unsupported: agent_pane_busy: /);
+		assert.equal(ack.error.command, `pi --session ${resolve(r.f.sessionB)}`);
+		const asked = r.starts().length;
+		assert.ok(asked >= 2 && asked <= 4, `asked again, at most twice a second: ${asked} calls in 1.5 s`);
+		assert.equal(piStarts(r), 1);
+	});
+});
+
+/** A live process that stands in for a pane's shell or a shell helper; `stdio` gives its descriptors. */
+function sleeper(t: TestContext, stdio: (number | "ignore" | "pipe")[]) {
+	const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { stdio });
+	t.after(() => child.kill("SIGKILL"));
+	return child.pid!;
+}
+const typedKeys = (r: Rig) => r.f.herdrCalls().filter((c) => c[0] === "pane" && (c[1] === "send-keys" || c[1] === "send-text")).map((c) => c.slice(1).join(" "));
+const paneOfRig = (r: Rig) => r.f.state.agents.find((a: any) => a.pane_id === PANE);
+
+test("pi relaunch: a shell helper keeps Herdr busy; AmPi types the start only into a proven shell (fallback)", async (t) => {
+	/**
+	 * A pane whose shell holds a stand-in terminal, a file named fake-tty (the agent's terminalPattern). `widget`: the
+	 * shell reads /dev/null and holds the terminal on fd 3, as zsh does while a zle widget runs. `helper` gives the
+	 * helper's descriptors: "coprocess" reads a pipe (zsh-histdb's sqlite3), "stdin" reads the terminal, "fd3" holds it
+	 * on fd 3 (fzf in `$(fzf < file)` opens /dev/tty).
+	 */
+	const shellRig = async (t: TestContext, helper: "coprocess" | "stdin" | "fd3", opts: { widget?: boolean; cfg?: Record<string, unknown> } = {}) => {
+		const r = await rig(t, { cfg: { shellSettleMs: 200, terminalPattern: "/fake-tty$", ...opts.cfg } });
+		const tty = join(r.f.dir, "fake-tty");
+		writeFileSync(tty, "");
+		const fd = openSync(tty, "r");
+		t.after(() => closeSync(fd));
+		const s = r.f.state;
+		s.shellPid = sleeper(t, opts.widget ? ["ignore", "ignore", "ignore", fd] : [fd, "ignore", "ignore"]);
+		s.shellHelpers = [{ pid: sleeper(t, helper === "coprocess" ? ["pipe", "ignore", "ignore"] : helper === "stdin" ? [fd, "ignore", "ignore"] : ["pipe", "ignore", "ignore", fd]), argv0: helper === "coprocess" ? "sqlite3" : "fzf" }];
+		r.f.setState(s);
+		return r;
+	};
+	const started = async (r: Rig) => {
+		const ack = await relaunch(r);
+		assert.equal(ack.ok, true, JSON.stringify(ack.error));
+		assert.equal(ack.evidence, "started", JSON.stringify(ack));
+		assert.equal(ack.startedBy, "shell");
+		return ack;
+	};
+	await t.test("taken: Herdr stays busy beside a coprocess; AmPi types the start, proves it, and names Pi", async (t) => {
+		const r = await shellRig(t, "coprocess");
+		const old = await r.pi();
+		const ack = await started(r);
+		assert.equal(ack.warning, undefined);
+		assert.notEqual(ack.nonce, old.nonce);
+		assert.ok(r.starts().length >= 1, "Herdr was asked first");
+		const file = resolve(r.f.sessionB);
+		assert.deepEqual(typedKeys(r), [`send-text ${PANE} pi --session ${file}`, `send-keys ${PANE} enter`], "no ctrl+u, no ctrl+c");
+		assert.deepEqual(paneOfRig(r).ran, [`pi --session ${file}`]);
+		assert.deepEqual(r.log().filter((x) => x.ev === "start").at(-1)!.argv, ["--session", file]);
+		assert.deepEqual(r.f.herdrCalls().filter((c) => c[0] === "agent" && c[1] === "rename"), [["agent", "rename", PANE, PANE]]);
+		assert.deepEqual(locks(r), []);
+	});
+	await t.test("taken twice in a row in one pane: each relaunch stops the Pi the last one typed", async (t) => {
+		const r = await shellRig(t, "coprocess");
+		await r.pi();
+		const first = await started(r);
+		const second = await started(r);
+		assert.notEqual(second.nonce, first.nonce);
+		assert.equal(second.stopped.pid, r.log().filter((x) => x.ev === "start")[1].pid);
+		assert.equal(piStarts(r), 3);
+		assert.equal(typedKeys(r).filter((k) => k.endsWith(" enter")).length, 2);
+	});
+	await t.test("taken: a history autosuggestion after the typed command passes; Enter runs only the command", async (t) => {
+		const r = await shellRig(t, "coprocess");
+		await r.pi();
+		const file = resolve(r.f.sessionB);
+		const s = r.f.state;
+		paneOfRig({ f: { state: s } } as Rig).suggest = `pi --session ${file} --model other/model`;
+		r.f.setState(s);
+		await started(r);
+		assert.deepEqual(r.log().filter((x) => x.ev === "start").at(-1)!.argv, ["--session", file]);
+	});
+	await t.test("unknown: AmPi typed the start, but Herdr never shows Pi on the Session", async (t) => {
+		const r = await shellRig(t, "coprocess", { cfg: { relaunchControlMs: 800 } });
+		await r.pi();
+		const s = r.f.state;
+		s.typedUndetected = true;
+		r.f.setState(s);
+		const ack = await relaunch(r);
+		assert.equal(ack.ok, true, JSON.stringify(ack.error));
+		assert.equal(ack.evidence, "unknown");
+		assert.equal(ack.startedBy, "shell");
+		assert.match(ack.warning, /typed the start into the pane's shell .*Herdr did not show Pi/);
+		assert.deepEqual(locks(r), []);
+	});
+	await t.test("started with a warning: Herdr does not rename the new Pi, which Pi Team Bright needs", async (t) => {
+		const r = await shellRig(t, "coprocess");
+		await r.pi();
+		const s = r.f.state;
+		s.renameError = "agent_not_found";
+		r.f.setState(s);
+		const ack = await started(r);
+		assert.match(ack.warning, new RegExp(`Pi Team Bright cannot read its Herdr activity\\. Run \`herdr agent rename ${PANE} ${PANE}\``));
+	});
+	for (const [helper, widget, fd] of [["stdin", false, 0], ["fd3", false, 3], ["stdin", true, 0]] as const) {
+		await t.test(`refused: a helper holds the pane's terminal on fd ${fd}${widget ? " while the shell runs a widget" : ""}; nothing typed`, async (t) => {
+			const r = await shellRig(t, helper, { widget });
+			await r.pi();
+			const ack = await relaunch(r);
+			assert.equal(ack.ok, false, JSON.stringify(ack));
+			assert.equal(ack.error.code, "start_refused");
+			assert.match(ack.error.message, new RegExp(`fzf \\(pid \\d+\\) in the shell reads the pane's terminal on fd ${fd}$`));
+			assert.match(ack.error.detail, /^helper_reads_terminal: agent_pane_busy: /);
+			assert.deepEqual(typedKeys(r), [], "nothing typed");
+			assert.equal(piStarts(r), 1);
+		});
+	}
+	await t.test("refused: the prompt appears with text that does not end like a prompt; nothing typed", async (t) => {
+		const r = await shellRig(t, "coprocess");
+		await r.pi();
+		const s = r.f.state;
+		paneOfRig({ f: { state: s } } as Rig).line = { left: "echo SHOULD_NOT_", right: "RUN" };
+		r.f.setState(s);
+		const ack = await relaunch(r);
+		assert.equal(ack.ok, false, JSON.stringify(ack));
+		assert.equal(ack.error.code, "start_refused");
+		assert.match(ack.error.detail, /^prompt_unrecognized: /);
+		assert.deepEqual(typedKeys(r), []);
+		assert.equal(piStarts(r), 1);
+	});
+	await t.test("refused: someone types after the prompt appeared; in vi mode ctrl+u would keep the text; nothing typed", async (t) => {
+		// The owner's zsh uses viins: ctrl+u (vi-kill-line) kills nothing after the owner re-entered insert mode. The old
+		// probe (ctrl+u, then an unchanged row) took the text for the prompt and ran "<text>pi --session <file>".
+		const r = await shellRig(t, "coprocess", { cfg: { shellSettleMs: 600, promptDrawMs: 100 } });
+		await r.pi();
+		const s = r.f.state;
+		s.viKeymap = true;
+		paneOfRig({ f: { state: s } } as Rig).typeAfterExit = { text: "echo SHOULD_NOT_RUN; ", delayMs: 300 };
+		r.f.setState(s);
+		const ack = await relaunch(r);
+		assert.equal(ack.ok, false, JSON.stringify(ack));
+		assert.equal(ack.error.code, "start_refused");
+		assert.match(ack.error.detail, /^shell_in_use: /);
+		assert.deepEqual(typedKeys(r), [], "no keys");
+		assert.equal(paneOfRig(r).ran, undefined, "the shell ran nothing");
+		assert.equal(piStarts(r), 1);
+	});
+	await t.test("refused: the typed row is not the prompt plus the command; backspaces remove exactly the typed text", async (t) => {
+		const r = await shellRig(t, "coprocess");
+		await r.pi();
+		const s = r.f.state;
+		paneOfRig({ f: { state: s } } as Rig).line = { left: "", right: " >" };
+		r.f.setState(s);
+		const ack = await relaunch(r);
+		assert.equal(ack.ok, false, JSON.stringify(ack));
+		assert.match(ack.error.detail, /^shell_line_not_empty: /);
+		const command = `pi --session ${resolve(r.f.sessionB)}`;
+		assert.deepEqual(typedKeys(r), [`send-text ${PANE} ${command}`, `send-keys ${PANE} ${Array(command.length).fill("backspace").join(" ")}`]);
+		assert.deepEqual(paneOfRig(r).line, { left: "", right: " >" }, "the line is as the shell drew it");
+		assert.equal(paneOfRig(r).ran, undefined);
+	});
+	for (const [name, patch, reason] of [
+		["a program other than the shell holds the terminal", { foregroundGroup: 1 }, "shell_not_foreground"],
+		["the shell is not zsh, bash or fish", { shellArgv0: "-sh" }, "shell_unsupported"],
+	] as const) {
+		await t.test(`refused: ${name}; nothing typed`, async (t) => {
+			const r = await shellRig(t, "coprocess", { cfg: { shellReadyMs: 600 } });
+			await r.pi();
+			const s = r.f.state;
+			Object.assign(s, patch);
+			r.f.setState(s);
+			const ack = await relaunch(r);
+			assert.equal(ack.ok, false, JSON.stringify(ack));
+			assert.match(ack.error.detail, new RegExp(`^${reason}: agent_pane_busy: `));
+			assert.deepEqual(typedKeys(r), []);
+		});
+	}
+	await t.test("refused: a Session path that needs shell quoting is never typed; the command quotes it", async (t) => {
+		const r = await shellRig(t, "coprocess");
+		const quoted = join(dirname(r.f.sessionB), "b two.jsonl");
+		copyFileSync(r.f.sessionB, quoted);
+		(r.f as { sessionB: string }).sessionB = quoted;
+		const s = r.f.state;
+		paneOfRig({ f: { state: s } } as Rig).agent_session.value = quoted;
+		r.f.setState(s);
+		await r.pi();
+		const ack = await relaunch(r);
+		assert.equal(ack.ok, false, JSON.stringify(ack));
+		assert.match(ack.error.detail, /^unsafe_path: /);
+		assert.equal(ack.error.command, `pi --session '${resolve(quoted)}'`);
+		assert.deepEqual(typedKeys(r), []);
 	});
 });
 
@@ -387,6 +634,7 @@ test("pi host: thread.relaunch checks, relaunches, and marks the queue it stoppe
 	await browser.until<any>(threads, (v) => v.threads["pi:sess-b"]?.relaunching === true);
 	const done: any = await run;
 	assert.equal(done.evidence, "started");
+	assert.equal(done.startedBy, "herdr");
 	assert.equal(done.pane, PANE);
 	assert.deepEqual([done.returned, done.delivered], [["sub-1"], []]);
 	await browser.until<any>(threads, (v) => v.threads["pi:sess-b"] && !v.threads["pi:sess-b"].relaunching);
@@ -396,4 +644,13 @@ test("pi host: thread.relaunch checks, relaunches, and marks the queue it stoppe
 	await until(() => host.agentsFrames >= to, "three more agents frames");
 	const view = await browser.until<any>(thread, (v) => v?.inbox?.items?.some((i: any) => i.id === "sub-1" && i.state === "stopped"));
 	assert.equal(view.inbox.items.find((i: any) => i.id === "sub-1").content, "queued for later");
+
+	// A refused start reaches the browser with its raw cause and the command the owner can type instead.
+	const s = f.state;
+	s.startError = "agent_pane_not_found";
+	f.setState(s);
+	const refused: any = await browser.req("devbox", "thread.relaunch", { threadId: "pi:sess-b", requestId: randomUUID(), force: true }).then(() => ({}), (e) => e);
+	assert.equal(refused.code, "start_refused");
+	assert.equal(refused.detail, "herdr_refused: agent_pane_not_found: fake start error");
+	assert.equal(refused.command, `pi --session ${resolve(f.sessionB)}`);
 });

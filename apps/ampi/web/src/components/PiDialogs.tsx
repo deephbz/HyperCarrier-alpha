@@ -228,13 +228,15 @@ export function CloseAgentDialog({ host, summary, onClose }: { host: string; sum
  * work in the state the failure leaves: after Pi stopped, the pane shows a shell, which AmPi's Close pane no longer
  * recognizes, so the step is Herdr's close and then Resume.
  */
-function relaunchErrorText(code: string | undefined, message: string): string {
+function relaunchErrorText(code: string | undefined, message: string, command?: string): string {
 	const said = sentence(message);
 	const shellNext = "When the pane shows a shell, close the pane in Herdr, then Resume.";
 	switch (code) {
 		case "stop_timeout": return `${said} Its queued messages may be lost. ${shellNext} If Pi still runs, quit it in its pane.`;
 		case "stop_pending": return `Pi got the stop signal from an earlier relaunch and has not exited yet. Nothing was sent. ${shellNext}`;
-		case "start_refused": return `${said} The pane is at its shell. Close the pane in Herdr, then Resume.`;
+		case "start_refused": return command
+			? `${said} To start it here, type this command in the pane's shell. Or close the pane in Herdr, then Resume.`
+			: `${said} The pane is at its shell. Close the pane in Herdr, then Resume.`;
 		case "outcome_unknown": return `An earlier attempt may have started Pi in the pane. Check the pane. If it shows a shell, close the pane in Herdr, then Resume.`;
 		case "binding_changed": case "pane_moved": return "The pane no longer shows this Session. Nothing was stopped. Open the Session from the list to find its pane.";
 		case "no_shell": return "Pi is the only process in this pane, so it cannot start again here. Nothing was stopped. Close the pane, then Resume.";
@@ -255,6 +257,24 @@ const sentence = (message: string) => {
 	const capital = text.charAt(0).toUpperCase() + text.slice(1);
 	return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 };
+/** A command the owner types into a pane, with a copy button. */
+function CopyCommand({ text }: { text: string }) {
+	const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+	useEffect(() => {
+		if (state !== "copied") return;
+		const timer = setTimeout(() => setState("idle"), 1500);
+		return () => clearTimeout(timer);
+	}, [state]);
+	const label = state === "failed" ? "Clipboard unavailable; select and copy the command instead" : state === "copied" ? "Copied" : "Copy";
+	return (
+		<div className="copy-command">
+			<code>{text}</code>
+			<button className="btn ghost small" aria-label={label} title={label} onClick={() => void navigator.clipboard.writeText(text).then(() => setState("copied"), () => setState("failed"))}>
+				{label}
+			</button>
+		</div>
+	);
+}
 const RETRYABLE = new Set(["timeout", "host_unavailable", "start_deferred", "host_slow", "control_reloading"]);
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -269,14 +289,15 @@ export function RelaunchAgentDialog({ host, summary, onClose }: { host: string; 
 	const [phase, setPhase] = useState<"checking" | "confirm" | "running" | "done" | "error">("checking");
 	const [check, setCheck] = useState<RelaunchCheck>();
 	const [result, setResult] = useState<Extract<ThreadRelaunched, { pane: string }>>();
-	const [error, setError] = useState<{ code?: string; text: string }>();
+	const [error, setError] = useState<{ code?: string; text: string; command?: string; detail?: string }>();
 	const place = [summary.location?.workspaceLabel, summary.location?.tabLabel].filter(Boolean).join(" › ");
 	const worker = summary.team?.role === "worker" ? summary.team.worker || summary.title : undefined;
 	const busy = check && check.activity !== "idle";
 	const force = !!check && (busy || check.queued > 0 || !check.editorEmpty);
 	const fail = (e: unknown) => {
-		const err = e as Error & { code?: string };
-		setError({ code: err.code, text: relaunchErrorText(err.code, err.message) });
+		const err = e as Error & { code?: string; command?: string; detail?: string };
+		const command = err.code === "start_refused" ? err.command : undefined;
+		setError({ code: err.code, text: relaunchErrorText(err.code, err.message, command), command, detail: err.detail });
 		setPhase("error");
 	};
 	const run = async (withForce: boolean) => {
@@ -320,7 +341,8 @@ export function RelaunchAgentDialog({ host, summary, onClose }: { host: string; 
 				<div role="status">
 					{result.evidence === "started"
 						? <p>Pi relaunched{place ? ` in ${place}` : ""}. The transcript continues.</p>
-						: <p>Herdr started Pi again{place ? ` in ${place}` : ""}, but AmPi has no proof that it runs. Check the pane.</p>}
+						: <p>Pi may not have started{place ? ` in ${place}` : ""}. Check the pane.</p>}
+					{result.evidence === "started" && result.startedBy === "shell" && <p className="hint">Started through the pane's shell: Herdr counted the pane busy because of a shell helper.</p>}
 					{returned > 0 && <p className="hint">{plural(returned, "queued message")} came back to the composer as not sent.</p>}
 					{result.warning && <p className="hint">{result.warning}</p>}
 				</div>
@@ -338,7 +360,18 @@ export function RelaunchAgentDialog({ host, summary, onClose }: { host: string; 
 							{summary.team?.role === "lead" && <li>This is a Pi Team Bright lead. Its Workers keep running in their own panes.</li>}
 						</ul>
 					)}
-					{phase === "error" && error && <div className="err-box" role="alert">{error.text}</div>}
+					{phase === "error" && error && (
+						<div className="err-box" role="alert">
+							{error.text}
+							{error.command && <CopyCommand text={error.command} />}
+							{error.detail && (
+								<details>
+									<summary>Details</summary>
+									<code>{error.detail}</code>
+								</details>
+							)}
+						</div>
+					)}
 				</>
 			)}
 			<div className="actions">

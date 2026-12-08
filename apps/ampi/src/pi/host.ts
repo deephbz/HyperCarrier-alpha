@@ -1053,6 +1053,9 @@ export class PiHost extends EventEmitter {
 							code: String(error.code ?? "refused"),
 							...(typeof msg.pane === "string" ? { pane: msg.pane } : {}),
 							...(Array.isArray(error.matches) ? { matches: error.matches.map(String) } : {}),
+							// A refused start: the raw Herdr answer, and the command the owner can type instead.
+							...(typeof error.detail === "string" ? { detail: error.detail } : {}),
+							...(typeof error.command === "string" ? { command: error.command } : {}),
 							// A refused relaunch after the stop still says what became of the queue.
 							...(Array.isArray(msg.returned) ? { returned: msg.returned.map(String) } : {}),
 							...(Array.isArray(msg.delivered) ? { delivered: msg.delivered.map(String) } : {}),
@@ -1601,8 +1604,8 @@ export class PiHost extends EventEmitter {
 			this.#emitFrame({ t: "res", id, ok: true, value });
 		} catch (error) {
 			if (this.#stopped) return;
-			const { code = "error", pane, matches } = error as { code?: string; pane?: string; matches?: string[] };
-			this.#emitFrame({ t: "res", id, ok: false, error: { code, message: (error as Error).message, ...(pane ? { pane } : {}), ...(matches ? { matches } : {}) } });
+			const { code = "error", pane, matches, detail, command } = error as { code?: string; pane?: string; matches?: string[]; detail?: string; command?: string };
+			this.#emitFrame({ t: "res", id, ok: false, error: { code, message: (error as Error).message, ...(pane ? { pane } : {}), ...(matches ? { matches } : {}), ...(detail ? { detail } : {}), ...(command ? { command } : {}) } });
 		}
 	}
 

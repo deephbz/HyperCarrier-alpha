@@ -7,13 +7,13 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 
 /** A command's acknowledgement from the remote agent; `ok: false` carries the refusal. */
 export type AgentAck = {
-	t: "ack"; id: number; ok: boolean; error?: string | { code?: string; message?: string; matches?: unknown[] }; pane?: string; name?: string;
+	t: "ack"; id: number; ok: boolean; error?: string | { code?: string; message?: string; matches?: unknown[]; detail?: string; command?: string }; pane?: string; name?: string;
 	via?: string; evidence?: string; entryId?: string; submission?: string; submissions?: unknown[]; submitted?: SubmittedPrompt; warning?: string;
 	watermark?: { size: number; mtimeMs: number };
 	/** Slash commands: the `commands` list, or one command's outcome. */
 	value?: SlashCommands; disposition?: CommandAck["disposition"]; notice?: string; effect?: CommandAck["effect"];
 	/** Relaunch: the stopped process, what became of the queue, dropped launch flags, a `check`, a ledger repeat. */
-	stopped?: { pid?: unknown; signal?: unknown }; returned?: unknown[]; delivered?: unknown[]; dropped?: unknown[]; check?: Record<string, unknown>; repeat?: boolean;
+	stopped?: { pid?: unknown; signal?: unknown }; returned?: unknown[]; delivered?: unknown[]; dropped?: unknown[]; check?: Record<string, unknown>; repeat?: boolean; startedBy?: string;
 };
 
 /** Replicated values are JSON: chord's diff cannot carry `undefined`, so drop such keys. */
@@ -85,6 +85,7 @@ export function relaunchResult(ack: AgentAck): ThreadRelaunched {
 		dropped: Array.isArray(ack.dropped) && ack.dropped.length ? strings(ack.dropped) : undefined,
 		warning: typeof ack.warning === "string" ? ack.warning : undefined,
 		repeat: ack.repeat === true ? true : undefined,
+		startedBy: ack.startedBy === "herdr" || ack.startedBy === "shell" ? ack.startedBy : undefined,
 	} as const) as ThreadRelaunched;
 }
 
