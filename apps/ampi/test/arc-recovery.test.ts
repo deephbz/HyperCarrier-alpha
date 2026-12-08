@@ -83,14 +83,14 @@ test("Arc inventory counts an inaccessible process once across descriptor failur
 });
 
 const candidate: RecoveryCandidate = { pid: 4123, generation: "linux:boot:42", argv: ["node", "/synthetic/launch.mjs", "_locked", "{}"], lockKey: "FLOCK ADVISORY WRITE 4000 00:08:100 0 EOF", fd: "3", incarnation: "synthetic", dev: 8, ino: 100 };
-function recoveryPorts() {
+function recoveryPorts(suspended = false) {
  const events: string[] = []; let dead = false, checks = 0;
  const ports: RecoveryPorts = {
   probe: async () => { events.push("probe"); return "held"; },
   inspect: async () => { events.push("inspect"); checks++; return { kind: "found", candidate }; },
   responsive: async () => undefined,
-  pin: async () => ({ inspect: () => ports.inspect(), signal: async signal => { events.push(signal); if (signal === "SIGKILL") dead = true; return { sent: true }; }, ended: async () => dead, close: async () => { events.push("close"); } }),
-  wait: async () => {},
+  pin: async () => ({ inspect: () => ports.inspect(), signal: async signal => { events.push(signal); if (signal === "SIGKILL") dead = true; return { sent: true }; }, ended: async () => dead, suspended: async () => suspended, close: async () => { events.push("close"); } }),
+  wait: async () => { events.push("wait"); },
  };
  return { ports, events, checks: () => checks };
 }
@@ -155,6 +155,15 @@ test("Arc recovery rechecks ownership before both signals and closes its pinned 
  assert.equal(result.kind, "terminated"); assert.equal(f.checks(), 3);
  assert.deepEqual(f.events.filter(e => e.startsWith("SIG")), ["SIGTERM", "SIGKILL"]); assert.equal(f.events.at(-1), "close");
 });
+for (const suspended of [false, true]) test(`Arc recovery ${suspended ? "ends" : "keeps"} the SIGTERM grace for a ${suspended ? "suspended" : "running"} owner`, async () => {
+ // A stopped owner cannot run its SIGTERM handler. Its grace must not spend the
+ // stop budget that the post-signal acquisition needs.
+ const f = recoveryPorts(suspended), result = await recoverOwner("/synthetic", "devbox", 200, 0, f.ports);
+ assert.equal(result.kind, "terminated"); assert.deepEqual(result.kind === "terminated" && result.signals, ["SIGTERM", "SIGKILL"]);
+ const grace = f.events.slice(f.events.indexOf("SIGTERM") + 1, f.events.indexOf("SIGKILL"));
+ if (suspended) assert.ok(!grace.includes("wait"), `SIGKILL follows at once: ${grace.join(",")}`);
+ else assert.ok(grace.includes("wait"), "a running owner keeps its drain grace");
+});
 test("Arc recovery keeps incomplete visibility in its signal result", async () => {
  const f = recoveryPorts(), visibility = { inaccessibleProcesses: [{ pid: 5000, failures: [{ stage: "fdinfo-directory", errno: "EACCES" as const }] }] };
  f.ports.inspect = async () => ({ kind: "found", candidate, visibility });
@@ -194,19 +203,19 @@ test("Arc recovery rejects PID reuse discovered after pin", async () => {
 });
 
 test("Arc recovery reports a failed KILL without claiming termination", async () => {
- const f = recoveryPorts(); f.ports.pin = async () => ({ inspect: () => f.ports.inspect(), signal: async signal => { f.events.push(signal); return signal === "SIGTERM" ? { sent: true } : { sent: false, errno: "EPERM" }; }, ended: async () => false, close: async () => {} });
+ const f = recoveryPorts(); f.ports.pin = async () => ({ inspect: () => f.ports.inspect(), signal: async signal => { f.events.push(signal); return signal === "SIGTERM" ? { sent: true } : { sent: false, errno: "EPERM" }; }, ended: async () => false, suspended: async () => false, close: async () => {} });
  const result = await recoverOwner("/synthetic", "devbox", 0, 0, f.ports);
  assert.equal(result.kind, "refused"); if (result.kind === "refused") assert.equal(result.detail, "Recovery halted: AmPi could not send SIGKILL to pid 4123 (EPERM).\nSent SIGTERM only. The Arc service is not stopped, and it still holds the lock.\nA Build that the signals interrupted may have charged a model call. Another Arc service may also have started a Build and charged one.\nRestart the machine devbox.");
 });
 
 test("Arc recovery reports a retained lock after both signals", async () => {
- const f = recoveryPorts(); f.ports.pin = async () => ({ inspect: () => f.ports.inspect(), signal: async signal => { f.events.push(signal); return { sent: true }; }, ended: async () => false, close: async () => {} });
+ const f = recoveryPorts(); f.ports.pin = async () => ({ inspect: () => f.ports.inspect(), signal: async signal => { f.events.push(signal); return { sent: true }; }, ended: async () => false, suspended: async () => false, close: async () => {} });
  const result = await recoverOwner("/synthetic", "devbox", 0, 0, f.ports);
  assert.equal(result.kind, "refused");
  if (result.kind === "refused") assert.equal(result.detail, "Recovery halted: pid 4123 still holds the lock.\nSent SIGTERM and SIGKILL. The Arc service is not stopped.\nA Build that the signals interrupted may have charged a model call. Another Arc service may also have started a Build and charged one.\nRestart the machine devbox.");
 });
 test("Arc recovery does not claim a stop when a signal receipt is lost", async () => {
- const f = recoveryPorts(); f.ports.pin = async () => ({ inspect: () => f.ports.inspect(), signal: async () => { throw new Error("lost receipt"); }, ended: async () => false, close: async () => {} });
+ const f = recoveryPorts(); f.ports.pin = async () => ({ inspect: () => f.ports.inspect(), signal: async () => { throw new Error("lost receipt"); }, ended: async () => false, suspended: async () => false, close: async () => {} });
  const result = await recoverOwner("/synthetic", "devbox", 0, 0, f.ports);
  assert.equal(result.kind, "refused");
  if (result.kind === "refused") assert.equal(result.detail, "Recovery halted: SIGTERM was attempted for pid 4123, but its result is unknown.\nNo earlier signal was sent.\nA Build that the signals interrupted may have charged a model call. Another Arc service may also have started a Build and charged one.\nRun ampi arc stop --host devbox again.");

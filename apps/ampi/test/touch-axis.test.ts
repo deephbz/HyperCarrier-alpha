@@ -5,16 +5,22 @@ import { test } from "node:test";
 // touch-axis.ts: one axis decision per touch drag for the drawer swipe and the reader's scroll inputs. A fake window
 // carries touch-shaped events. The import has no effect: tests that stub `window` as a bare object import it too.
 (globalThis as { window?: unknown }).window = globalThis;
-const { installTouchAxis, lockAxis, onAxisLock, touchAxis } = await import("../web/src/touch-axis.ts");
+const { installTouchAxis, lockAxis, onAxisLock, onDetachedTouch, touchAxis } = await import("../web/src/touch-axis.ts");
 const target = new EventTarget();
 (globalThis as { window?: EventTarget }).window = target;
 const uninstall = installTouchAxis();
 
 function fire(type: string, ...points: [number, number][]) {
+	fireAt(target, undefined, type, ...points);
+}
+
+/** Dispatches on `at`; `start` stands for the touch's start target, the node a browser keeps for the whole drag. */
+function fireAt(at: EventTarget, start: EventTarget | undefined, type: string, ...points: [number, number][]) {
 	const event = new Event(type);
 	const touches = type === "touchend" || type === "touchcancel" ? [] : points.map(([clientX, clientY], identifier) => ({ identifier, clientX, clientY }));
 	Object.defineProperty(event, "touches", { value: touches });
-	target.dispatchEvent(event);
+	if (start) Object.defineProperty(event, "target", { value: start });
+	at.dispatchEvent(event);
 }
 
 test("the lock waits for 10 px, then takes x only for a mostly sideways drag", () => {
@@ -65,4 +71,27 @@ test("a second finger makes the drag a pinch: reader input, no sideways drag", (
 	fire("touchstart", [100, 100], [200, 200]);
 	assert.equal(touchAxis(), "y");
 	fire("touchend");
+});
+
+test("a drag whose start target leaves the document keeps its axis and reaches the detached listeners", () => {
+	// A connected start target's events reach window; a detached one's reach only the node (a render replaced it).
+	const node = Object.assign(new EventTarget(), { isConnected: true });
+	const seen: string[] = [];
+	const locks: string[] = [];
+	const off = [onDetachedTouch("touchmove", () => seen.push("move")), onDetachedTouch("touchend", () => seen.push("end"))];
+	const unbind = onAxisLock((_event, axis) => locks.push(axis));
+	fireAt(target, node, "touchstart", [100, 100]);
+	fireAt(node, node, "touchmove", [104, 100]);
+	assert.deepEqual(seen, [], "a connected target's events reach window, so nothing is forwarded");
+	node.isConnected = false;
+	fireAt(node, node, "touchmove", [130, 101]);
+	assert.equal(touchAxis(), "x", "the detached drag still locks its axis");
+	assert.deepEqual(locks, ["x"]);
+	fireAt(node, node, "touchend");
+	assert.deepEqual(seen, ["move", "end"]);
+	assert.equal(touchAxis(), "y", "the detached touchend ends the drag");
+	fireAt(node, node, "touchmove", [200, 100]);
+	assert.deepEqual(seen, ["move", "end"], "after the drag ends, the old target is no longer followed");
+	for (const stop of off) stop();
+	unbind();
 });

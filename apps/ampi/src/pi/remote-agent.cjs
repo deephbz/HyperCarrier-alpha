@@ -118,6 +118,8 @@ const keys = {
 // Responses to hub requests (`ack`) take their own queue and go out at the next frame boundary, so an action's
 // answer never waits behind megabytes of Session bytes. Each queue keeps its order. No response depends on a
 // queued Session frame: a forget succeeds only when the hub already holds every byte of that file.
+// Every Arc frame takes the same queue. One Arc stream split over two queues let a status overtake the receipt it
+// reports, and the hub showed a finished Build beside the previous receipt.
 const outQ = [], ackQ = [];
 let outHead = null; // the frame being written; frames never interleave
 let outBytes = 0, outBusy = false, outRetry = 0;
@@ -136,7 +138,7 @@ function out(o) {
   if (quitting) return;
   const ts = tracing ? traceNow() : 0;
   const b = Buffer.from(JSON.stringify(o) + '\n');
-  (o.t === 'ack' || o.t === 'arc.ack' || o.t === 'arc.status' || o.t === 'arc.hello' ? ackQ : outQ).push(b); outBytes += b.length;
+  (o.t === 'ack' || o.t.startsWith('arc.') ? ackQ : outQ).push(b); outBytes += b.length;
   if (outBytes > outMax) quit(1, `stdout backlog ${outBytes} bytes; the hub stopped reading`);
   flush();
   // The span covers serialize and enqueue; the write itself is asynchronous.

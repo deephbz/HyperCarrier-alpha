@@ -1355,6 +1355,12 @@ export class PiHost extends EventEmitter {
 		return this.#agents.find((a) => a.control?.live && a.sessionId && `pi:${a.sessionId}` === threadId);
 	}
 
+	/** The running agent of a Session that has no copy yet: its live control first, else a pane that runs its file (header id). */
+	#uncopiedAgent(threadId: string): RemoteAgent | undefined {
+		if (this.#byThread.has(threadId)) return undefined;
+		return this.#controlAgent(threadId) ?? this.#agents.find((a) => a.pane && a.sessionId && `pi:${a.sessionId}` === threadId);
+	}
+
 	/** Counts a stale read in host state (/api/health, the Host's cache-health note) and logs the first and every Nth. */
 	#staleRead(kind: keyof NonNullable<HostState["staleReads"]>, detail: string): void {
 		const reads = { reopened: 0, behind: 0, refused: 0, ...this.state.staleReads };
@@ -1979,10 +1985,16 @@ export class PiHost extends EventEmitter {
 		}
 	}
 
-	/** The Session file path and its running agent; a Session without a copy is a target only through its live control endpoint. */
+	/**
+	 * The Session file path and its running agent. A Session without a copy yet (its derive is still queued) is a target
+	 * through its live control, or through a pane whose agent reports its Session id (P4). The agent reads a pane's id
+	 * from the file header (remote-agent.cjs sessionIdOf), so the pane case needs the file (docs/pi-backend.md Presence).
+	 * A control that closes to reload keeps such a Session targetable through its pane, so the Host's agent can hold the
+	 * send (remote-agent.cjs holdForReload) instead of this hub answering "Unknown Session".
+	 */
 	#target(threadId: string): { path: string; copy?: Copy; agent: RemoteAgent } {
 		const copy = this.#copyByThread(threadId);
-		const agent = copy ? this.#agentFor(copy.path) : this.#controlAgent(threadId);
+		const agent = copy ? this.#agentFor(copy.path) : this.#uncopiedAgent(threadId);
 		if (!copy && !agent) throw Object.assign(new Error("Unknown Session on this Host"), { code: "not_found" });
 		if (!agent || (!agent.pane && !agent.control?.live)) throw Object.assign(new Error("This Session is not running in a pane on its Host"), { code: "not_running" });
 		return { path: copy?.path ?? agent.session, copy, agent };

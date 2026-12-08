@@ -14,15 +14,16 @@ import { ENGINES, open } from "./resize-edges-fixture.ts";
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 const ROUTE = "#/h/devbox/t/pi%3Asess-lead";
 
-type Drag = { steps?: number; ms?: number; holdMs?: number; end?: "touchend" | "touchcancel" | "none" };
+type Drag = { steps?: number; ms?: number; holdMs?: number; end?: "touchend" | "touchcancel" | "none"; replace?: boolean };
 
 /**
  * A one-finger drag from `from` to `to` on the element under `from`. Each event carries the drag's own clock as its
  * timeStamp: the hold, then one step every ms/steps. The swipe reads speed and the long press from timeStamp, so a
- * loaded machine that stretches the sleeps cannot turn a flick slow or a drag into a long press.
+ * loaded machine that stretches the sleeps cannot turn a flick slow or a drag into a long press. `replace` swaps the
+ * start target for a copy right after touchstart, as a render does: the later events still go to the removed node.
  */
 async function drag(page: Page, from: [number, number], to: [number, number], options: Drag = {}) {
-	await page.evaluate(async ({ from, to, steps = 10, ms = 200, holdMs = 0, end = "touchend" }) => {
+	await page.evaluate(async ({ from, to, steps = 10, ms = 200, holdMs = 0, end = "touchend", replace = false }) => {
 		const target = document.elementFromPoint(from[0], from[1])!;
 		const start = performance.now();
 		const fire = (type: string, x: number, y: number, at: number) => {
@@ -34,6 +35,7 @@ async function drag(page: Page, from: [number, number], to: [number, number], op
 		};
 		const sleep = (wait: number) => new Promise((resolve) => setTimeout(resolve, wait));
 		fire("touchstart", from[0], from[1], 0);
+		if (replace) target.replaceWith(target.cloneNode(true));
 		if (holdMs) await sleep(holdMs);
 		for (let i = 1; i <= steps; i++) {
 			await sleep(ms / steps);
@@ -87,10 +89,14 @@ for (const [engine, type, path] of ENGINES) {
 		const page = await phone(t, engine, type, path());
 		const before = await state(page);
 		assert.deepEqual([before.sidebar, before.panel], [false, false]);
+		// A failure names the step that refused: no drag look means the swipe never began (the start was refused or the
+		// events never reached window); a drag look with no open sidebar means the settle or the commit refused.
+		await page.evaluate(() => { const app = document.querySelector(".app")!; const w = window as { swipeBegan?: boolean }; w.swipeBegan = false; new MutationObserver(() => { if (app.classList.contains("drawer-drag")) w.swipeBegan = true; }).observe(app, { attributes: true, attributeFilter: ["class"] }); });
 		await drag(page, [60, 420], [340, 420]);
 		await focusIn(page, "sidebar");
 		let now = await state(page);
-		assert.deepEqual([now.sidebar, now.panel, now.focus, now.editable], [true, false, "sidebar", false], "nothing → right: the sidebar opens and takes focus");
+		const why = now.sidebar ? "" : ` (swipe began: ${await page.evaluate(() => (window as { swipeBegan?: boolean }).swipeBegan)}; .app: ${await page.locator(".app").getAttribute("class")})`;
+		assert.deepEqual([now.sidebar, now.panel, now.focus, now.editable], [true, false, "sidebar", false], `nothing → right: the sidebar opens and takes focus${why}`);
 		assert.deepEqual([now.saved, now.hash], [before.saved, before.hash], "a phone drawer writes no saved choice and no route");
 		await drag(page, [200, 420], [380, 420]);
 		assert.deepEqual([(await state(page)).sidebar, (await state(page)).panel], [true, false], "sidebar → right: nothing");
@@ -112,6 +118,17 @@ for (const [engine, type, path] of ENGINES) {
 		assert.deepEqual([(await state(page)).sidebar, (await state(page)).panel], [false, true], "panel → left: nothing");
 		await drag(page, [60, 420], [380, 420]);
 		assert.deepEqual([(await state(page)).sidebar, (await state(page)).panel], [false, false], "panel → right: it closes");
+	});
+
+	test(`drawer swipe ${engine}: a render that replaces the element under the finger keeps the swipe`, { skip: engineSkip(engine) }, async (t) => {
+		// A first load can re-render the transcript during the first swipe. The rest of the drag then goes to a node
+		// outside the document, whose events never reach window (the Alpha WebKit failure of 2026-12-08).
+		const page = await phone(t, engine, type, path());
+		await drag(page, [60, 420], [340, 420], { replace: true });
+		await focusIn(page, "sidebar");
+		assert.equal((await state(page)).sidebar, true, "nothing → right with a replaced target: the sidebar opens");
+		await drag(page, [300, 420], [20, 420], { replace: true });
+		assert.equal((await state(page)).sidebar, false, "sidebar → left with a replaced target: it closes");
 	});
 
 	test(`drawer swipe ${engine}: a drag that is no sideways swipe opens nothing`, { skip: engineSkip(engine) }, async (t) => {

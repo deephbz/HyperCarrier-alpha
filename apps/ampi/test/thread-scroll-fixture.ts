@@ -134,13 +134,21 @@ export async function open(t: TestContext, count: number, backend: keyof typeof 
 }
 
 export const frames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-/** The first entry whose bottom is below the scroller's top, and its top relative to the scroller's top. */
+/**
+ * The first entry whose bottom is below the scroller's top: its top relative to the scroller's top (`offset`) and in
+ * the viewport (`screen`). Keep-place promises the screen line; the two agree while no chrome above the transcript moves.
+ */
 export const anchor = (page: Page) => page.evaluate(() => {
 	const el = document.querySelector<HTMLElement>("[data-region=transcript]")!;
 	const top = el.getBoundingClientRect().top;
 	const node = [...el.querySelectorAll<HTMLElement>("[data-entry]")].find((n) => n.getBoundingClientRect().bottom > top + 40)!;
-	return { id: node.dataset.entry!, offset: node.getBoundingClientRect().top - top };
+	return { id: node.dataset.entry!, offset: node.getBoundingClientRect().top - top, screen: node.getBoundingClientRect().top };
 });
+/** Entry `id`'s top in the viewport, the screen line keep-place holds; null when it is not painted. */
+export const screenOf = (page: Page, id: string) => page.evaluate((id) => {
+	const node = document.querySelector<HTMLElement>(`[data-region=transcript] [data-entry="${id}"]`);
+	return node ? node.getBoundingClientRect().top : null;
+}, id);
 export const offsetOf = (page: Page, id: string) => page.evaluate((id) => {
 	const el = document.querySelector<HTMLElement>("[data-region=transcript]")!;
 	const node = el.querySelector<HTMLElement>(`[data-entry="${id}"]`);

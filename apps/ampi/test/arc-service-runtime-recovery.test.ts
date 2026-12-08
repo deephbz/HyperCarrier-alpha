@@ -20,7 +20,7 @@ import { pathToFileURL } from "node:url";
 import { maintainHost, maintenanceLaunch, parseArcArgs } from "../src/arc/service/client.ts";
 import { piSource } from "../src/arc/service/source.ts";
 import { fingerprint, storeAnswer } from "../src/arc/core/construct.ts";
-import { blockingModel, controlRequest, fixture, managerClock, request, until } from "./arc-service-runtime-fixture.ts";
+import { blockingModel, controlRequest, fixture, managerClock, publishedPid, request, until } from "./arc-service-runtime-fixture.ts";
 
 for (const frozen of [false, true]) test(`Arc recovery stops a verified socketless resident and the next Build succeeds (frozen=${frozen})`, { timeout: 20000, skip: process.platform !== "linux" }, async t => {
  const f = await fixture(t), model = blockingModel(f), poll = "options.pollMs ?? 2e3";
@@ -285,8 +285,7 @@ test("Arc pending recovery survives manager death before maintenance readiness",
  writeFileSync(runner, `import {writeFileSync as recordManager} from 'node:fs';recordManager(${JSON.stringify(managerPid)}, String(process.pid));\n` + readFileSync(runner, "utf8"));
  writeFileSync(f.bundle, `import {writeFileSync as recordMaintenance} from 'node:fs';\n` + f.body.replace(seam, seam + `if(name === 'builder.json'){recordMaintenance(${JSON.stringify(entered)},String(process.pid));Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0);}`));
  const pending = assert.rejects(f.manage("stop"));
- await until(() => existsSync(entered), "maintenance did not enter Builder initialization");
- const childPid = Number(readFileSync(entered, "utf8")); f.pids.add(childPid);
+ const childPid = await publishedPid(entered, "maintenance did not enter Builder initialization"); f.pids.add(childPid);
  process.kill(Number(readFileSync(managerPid, "utf8")), "SIGKILL"); await pending;
  writeFileSync(f.bundle, f.body);
  assert.equal((await f.manage("stop")).state, "stopped");
@@ -320,6 +319,7 @@ for (const competitor of ["dispatch", "exit", "hold"]) test(`Arc forced recovery
   saved.jobs[queued.buildId].nextAt = new Date(0).toISOString(); writeFileSync(path, JSON.stringify(saved));
   const successor = await f.manage("ensure"); assert.notEqual(successor.pid, resident.pid);
   await until(() => readFileSync(model.calls, "utf8").split("call\n").length === 3, "successor did not dispatch the other Session");
+  await until(() => Number(readFileSync(model.pid, "utf8")) !== survivor, "successor model did not publish its PID");
   f.pids.add(Number(readFileSync(model.pid, "utf8")));
  } else {
   const body = competitor === "hold" ? `process.on('SIGTERM',()=>require('node:fs').appendFileSync(${JSON.stringify(retainerSignals)},'TERM'));process.stdout.write('acquired');setInterval(()=>{},1000);` : "process.stdout.write('acquired');";

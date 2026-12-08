@@ -210,7 +210,8 @@ else if (a === "agent" && b === "get") {
   const piAlive = p.pi && (() => { try { process.kill(p.pi.pid, 0); return true; } catch { return false; } })();
   if (!piAlive && (state.shellHelpers || []).length) refuse("agent_pane_busy", "agent target pane " + p.pane_id + " is not an available shell");
   // A new pane whose shell is still starting: Herdr refuses and runs nothing.
-  if (state.startBusyCalls > 0) { state.startBusyCalls--; save(); refuse("agent_pane_busy", "agent target pane is not an available shell"); }
+  // \`startBusyDelayMs\` makes each busy reply slow, as a loaded Herdr answers.
+  if (state.startBusyCalls > 0) { state.startBusyCalls--; save(); if (state.startBusyDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.startBusyDelayMs); refuse("agent_pane_busy", "agent target pane is not an available shell"); }
   if (state.startDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.startDelayMs);
   const rest = argv.slice(argv.indexOf("--") + 1);
   const at = (flag) => (rest.includes(flag) ? rest[rest.indexOf(flag) + 1] : undefined);

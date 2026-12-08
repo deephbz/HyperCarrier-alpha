@@ -1,4 +1,4 @@
-import { onAxisLock, touchStart } from "./touch-axis.ts";
+import { onAxisLock, onDetachedTouch, touchStart } from "./touch-axis.ts";
 
 /**
  * A sideways finger drag opens and closes a phone's side drawers (docs/ux/swipe-drawers.md). The gesture owns only the
@@ -121,12 +121,12 @@ export function bindDrawerSwipe(app: HTMLElement, hooks: { view: () => DrawerVie
 		// The blocking touchmove listener moves the drawer for this event too (window bubble runs after window capture).
 		swipe = { side, opening, width, samples: [], p: opening ? 0 : 1 };
 	});
-	const move = (event: TouchEvent) => {
+	const move = (event: TouchEvent, detached = false) => {
 		const from = touchStart();
 		const touch = event.touches[0];
 		if (!swipe || !from || !touch) return;
-		// The drag is the drawer's: the page neither scrolls nor bounces under it.
-		if (event.cancelable) event.preventDefault();
+		// The drag is the drawer's: the page neither scrolls nor bounces under it. A detached target scrolls nothing.
+		if (!detached && event.cancelable) event.preventDefault();
 		const toward = swipe.side === "sidebar" ? 1 : -1;
 		const travel = (toward * (touch.clientX - from.x)) / swipe.width;
 		swipe.p = Math.max(0, Math.min(1, swipe.opening ? travel : 1 + travel));
@@ -135,8 +135,9 @@ export function bindDrawerSwipe(app: HTMLElement, hooks: { view: () => DrawerVie
 	};
 	// Not passive: a locked drag must stop the page's pan from the move that locks it. A blocking listener makes each
 	// touch scroll wait for the main thread, so it is bound only from the start of a drag that can become a swipe.
-	const block = () => window.addEventListener("touchmove", move, { passive: false });
-	const unblock = () => window.removeEventListener("touchmove", move);
+	let blocked = false;
+	const block = () => { blocked = true; window.addEventListener("touchmove", move, { passive: false }); };
+	const unblock = () => { blocked = false; window.removeEventListener("touchmove", move); };
 	const release = (event: TouchEvent) => { if (event.touches.length === 0) end(true); };
 	const cancel = () => end(false);
 	const hidden = () => { if (document.visibilityState === "hidden") end(false); };
@@ -144,7 +145,10 @@ export function bindDrawerSwipe(app: HTMLElement, hooks: { view: () => DrawerVie
 	window.addEventListener("touchend", release, { passive: true });
 	window.addEventListener("touchcancel", cancel, { passive: true });
 	document.addEventListener("visibilitychange", hidden);
+	// A render that replaces the start target keeps the drag: its later events go to the detached node only.
+	const detached = [onDetachedTouch("touchmove", (event) => { if (blocked) move(event, true); }), onDetachedTouch("touchend", release), onDetachedTouch("touchcancel", cancel)];
 	return () => {
+		for (const off of detached) off();
 		lock();
 		if (settling !== undefined) clearTimeout(settling);
 		look();

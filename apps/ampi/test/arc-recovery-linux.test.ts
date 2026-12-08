@@ -42,7 +42,13 @@ for (const duplicate of [false, true]) test(`Arc kernel proof counts a process o
  assert.ok(pinned && pinned !== "gone", "supported Linux must bind its pidfd");
  try {
   assert.equal((await pinned.inspect()).kind, "found"); assert.equal(await pinned.ended(), false, "signal 0 confirms the live pinned child");
-  if (duplicate) process.kill(f.child.pid!, "SIGSTOP");
+  assert.equal(await pinned.suspended(), false, "a running child is not suspended");
+  if (duplicate) {
+   // SIGSTOP takes effect when the kernel next schedules the child; wait for that state.
+   process.kill(f.child.pid!, "SIGSTOP");
+   for (const end = Date.now() + 5000; !await pinned.suspended() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 10));
+   assert.equal(await pinned.suspended(), true, "the pinned handle sees the job-control stop");
+  }
   assert.deepEqual(await pinned.signal("SIGTERM"), { sent: true });
   if (duplicate) {
    assert.equal(await pinned.ended(), false, "a frozen child retains the same pinned handle after TERM");

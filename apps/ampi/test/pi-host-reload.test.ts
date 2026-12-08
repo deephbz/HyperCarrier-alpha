@@ -24,7 +24,7 @@ async function reloading(t: any, { deadlineIn, ...fields }: { deadlineIn: number
 	replaceFile(descriptorPath(f), JSON.stringify({ ...live, state: "reloading", targetStamp: controlStamp(), deadline: Date.now() + deadlineIn, ...fields }));
 	const send = (content: string) => browser.req("devbox", "thread.submit", { threadId: "pi:sess-a", content, whenBusy: "steer" });
 	const keys = () => f.herdrCalls().filter((c: string[]) => c.some((a) => a.includes("held")));
-	return { f, browser, send, keys };
+	return { f, browser, threads, send, keys };
 }
 
 test("pi host: a send during a control reload waits for the reloaded endpoint and never becomes keys", async (t) => {
@@ -61,12 +61,34 @@ test("pi host: held sends are bounded; the ninth is refused at once, and none be
 	assert.deepEqual(keys(), []);
 });
 
+test("pi host: a reload of a Session whose copy has not derived yet holds its sends through the pane, never 'Unknown Session'", async (t) => {
+	// The derive Worker copies the environment when it starts: a slow backlog keeps sess-a's copy underived for the whole test.
+	process.env.AMPI_FAULT = "derive-delay:8000";
+	t.after(() => { delete process.env.AMPI_FAULT; });
+	const { f, browser, threads, send, keys } = await reloading(t, { deadlineIn: 10_000 });
+	// The forced order: the Host's agents frame shows the control closed, and no copy lists the Session (its row is gone).
+	await browser.until<any>(threads, (v) => !v.threads["pi:sess-a"]);
+	const held = Array.from({ length: 8 }, (_, i) => send(`held ${i}`));
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	await assert.rejects(send("held overflow"), (e: any) => e.code === "control_reloading");
+	assert.equal((browser.values.get(threads) as any).threads["pi:sess-a"], undefined, "the copy derived during the sends: this case did not hold");
+	const next = await control(f, f.sessionA, { nonce: "n-reloaded" });
+	t.after(() => next.close());
+	assert.deepEqual((await Promise.all(held)).map((r: any) => r.via), Array(8).fill("control"));
+	assert.deepEqual(next.requests.filter((r) => r.op === "submit").map((r) => r.text), Array.from({ length: 8 }, (_, i) => `held ${i}`));
+	assert.deepEqual(keys(), []);
+});
+
 test("pi host: a reloading descriptor with a dead pid never holds: the Session quit, so today's route applies", async (t) => {
-	const { send } = await reloading(t, { deadlineIn: 10_000, pid: spawnSync(process.execPath, ["-e", ""]).pid });
+	const { send, keys } = await reloading(t, { deadlineIn: 10_000, pid: spawnSync(process.execPath, ["-e", ""]).pid });
 	const started = Date.now();
 	const sent: any = await send("held stale");
+	// A hold ends only with a live control or a control_reloading refusal (remote-agent.cjs holdForReload), so keys
+	// prove no hold ran. A hold also waits out the reload window (10 s here); the keys route itself costs several Herdr
+	// calls, over 1 s on a loaded runner, so the bound is the window, not a keys latency budget.
 	assert.equal(sent.via, "keys");
-	assert.ok(Date.now() - started < 1_000, `it waited ${Date.now() - started} ms`);
+	assert.deepEqual(keys().map((c: string[]) => c.at(-1)), ["held stale"], "today's route typed the send into the pane");
+	assert.ok(Date.now() - started < 5_000, `it waited ${Date.now() - started} ms, as a hold until the 10 s reload deadline would`);
 });
 
 test("pi host: a reload that never reopens refuses at once after its deadline, with no keys, until the restart ends the pid", async (t) => {

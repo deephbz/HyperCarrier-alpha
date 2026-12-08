@@ -41,7 +41,10 @@ for (const [engine, type, path] of ENGINES) {
 		const page = await open(t, engine, type, path(), { context: { viewport: { width: 980, height: 844 }, hasTouch: true, isMobile: true }, suppressResize: true, waitForPhoneLayout: false });
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--side-overlay").trim() === "1");
-		assert.equal(await page.locator(".app").evaluate((el) => el.classList.contains("side-overlay")), true, "App follows the CSS drawer rule without a resize event");
+		// A style read applies the narrow rule at once; App follows at the next rendering update, where WebKit reports the
+		// media query change. Headless WebKit on a hosted runner can hold that update for about 600 ms.
+		const follows = await page.waitForFunction(() => document.querySelector(".app")!.classList.contains("side-overlay"), undefined, { timeout: 5000 }).then(() => true, () => false);
+		assert.equal(follows, true, "App follows the CSS drawer rule without a resize event");
 	});
 
 	test(`phone breakpoint ${engine}: CSS and App agree at edges and display zoom`, { skip: engineSkip(engine) }, async (t) => {
