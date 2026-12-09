@@ -29,7 +29,8 @@ after(async () => { await vite?.close(); });
 
 const injected = (content: unknown) => ({ ref: "devbox/pi-durable:tree-a.8#7", id: "7", parent: "6", t: 1000, kind: "injected", role: "user", customType: "team.notice", text: JSON.stringify(content) });
 const data = (delivery: string, more: object = {}) => ({ source: "team", deliveryId: "k1", epoch: "e1", delivery, sender: "team-lead", ...more });
-const render = (entry: unknown) => renderToStaticMarkup(createElement(notice as never, { entry, host: "devbox#durable", threadId: "tree-a.8" }));
+// Rendered opened: NoticeEntry mounts the body only when the row is open. The summary is the same either way.
+const render = (entry: unknown) => renderToStaticMarkup(createElement(notice as never, { entry, host: "devbox#durable", threadId: "tree-a.8", defaultOpen: true }));
 const summary = (html: string) => /<summary[^>]*>(.*?)<\/summary>/s.exec(html)![1]!;
 const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 

@@ -31,15 +31,18 @@ test("oversized notice: the expanded placeholder links the hub's relative raw ex
 	const entry = projectEntry(stub as never, { rawExport }) as any;
 	assert.equal(entry.rawExport, rawExport);
 	assert.doesNotMatch(entry.message.text, /\]\(|\/raw\//, "the hub's link stays out of the markdown text the sanitizer reads");
-	const html = renderToStaticMarkup(createElement(notice as never, { entry, host: "devbox#durable", threadId: "tree-a.8" }));
+	// The row mounts its body only when open (NoticeEntry), so render it opened; the closed row shows its first line only.
+	const closed = renderToStaticMarkup(createElement(notice as never, { entry, host: "devbox#durable", threadId: "tree-a.8" }));
+	assert.match(closed, /^<details class="msg notice"(?![^>]*\sopen)[^>]*><summary/, "collapsed until opened, as every notice row");
+	assert.doesNotMatch(closed, /<a /, "the closed row carries no body");
+	const html = renderToStaticMarkup(createElement(notice as never, { entry, host: "devbox#durable", threadId: "tree-a.8", defaultOpen: true }));
 	const links = [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map((m) => ({ href: m[1]!.replace(/&amp;/g, "&"), text: m[2] }));
 	assert.deepEqual(links, [{ href: rawExport, text: "Open the raw export" }], html);
 	assert.match(html.replace(/<[^>]+>/g, " "), /17\.0 MiB `pi\.assistant` entry is too large for the hub copy and stays on the node\. Open the raw export to read it\./);
-	assert.match(html, /^<details class="msg notice"/, "collapsed until opened, as every notice row");
 });
 
 test("oversized notice: without a raw export URL the placeholder names the Trace Viewer export and links nothing", () => {
-	const html = renderToStaticMarkup(createElement(notice as never, { entry: projectEntry(stub as never), host: "devbox#durable", threadId: "tree-a.8" }));
+	const html = renderToStaticMarkup(createElement(notice as never, { entry: projectEntry(stub as never), host: "devbox#durable", threadId: "tree-a.8", defaultOpen: true }));
 	assert.doesNotMatch(html, /<a /);
 	assert.match(html, /The Trace Viewer raw export has it\./);
 });

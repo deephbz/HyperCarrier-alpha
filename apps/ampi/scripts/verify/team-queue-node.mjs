@@ -3,7 +3,7 @@ import '../stdio-sync.cjs';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Type } from '@earendil-works/pi-ai';
+import { Type } from 'typebox';
 import { defineExtension, defineTool } from '@earendil-works/pi-durable';
 import { awaitWithContext, BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { TeamDoc, GraphDoc, JournalDoc, OutboxDoc, ObservationDoc } from '@hypercarrier/pi-team-durable/authority';

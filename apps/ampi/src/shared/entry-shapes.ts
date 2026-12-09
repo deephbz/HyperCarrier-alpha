@@ -37,29 +37,30 @@ function argSummary(name: string, args: Args): string {
 	}
 }
 
-const SUMMARY_CHARS = 300, COMMAND_CHARS = 2000, PATH_CHARS = 220;
+const SUMMARY_CHARS = 300;
 const PATH_KEYS = ["path", "file_path", "filePath", "file", "target"];
 
 /**
- * A tool call's whole arguments as one preview: the summary, the targets (each capped), the change (`edits`,
- * `content`) and every other argument as `text`. The full entry serves it whole; boundToolArgs bounds a stored row.
+ * A tool call's whole arguments as one preview: the summary, the targets, the change (`edits`, `content`), and every
+ * other argument as `text`. The full entry serves it whole; `boundToolArgs` is the sole bounding authority for stored
+ * previews (P6).
  */
 export function toolArgsPreview(name: string, raw: unknown): ToolArgsPreview {
 	const args: Args = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Args) : {};
 	const used = new Set<string>();
-	const take = (key: string | undefined, max: number) => {
+	const take = (key: string | undefined) => {
 		if (key === undefined || typeof args[key] !== "string") return undefined;
 		used.add(key);
-		return (args[key] as string).slice(0, max);
+		return args[key] as string;
 	};
-	const command = take("command", COMMAND_CHARS);
-	const path = take(PATH_KEYS.find((key) => typeof args[key] === "string"), PATH_CHARS);
-	const paths = Array.isArray(args.paths) ? (used.add("paths"), args.paths.filter((p): p is string => typeof p === "string").map((p) => p.slice(0, PATH_CHARS))) : undefined;
+	const command = take("command");
+	const path = take(PATH_KEYS.find((key) => typeof args[key] === "string"));
+	const paths = Array.isArray(args.paths) ? (used.add("paths"), args.paths.filter((p): p is string => typeof p === "string")) : undefined;
 	const list = Array.isArray(args.edits) ? (args.edits as unknown[]) : undefined;
 	const edits = list?.every((e) => e && typeof e === "object" && typeof (e as Args).oldText === "string" && typeof (e as Args).newText === "string")
 		? (used.add("edits"), list.map((e) => ({ oldText: (e as Args).oldText as string, newText: (e as Args).newText as string })))
 		: undefined;
-	const content = take("content", Number.POSITIVE_INFINITY);
+	const content = take("content");
 	const rest = Object.fromEntries(Object.entries(args).filter(([key]) => !used.has(key)));
 	const text = Object.keys(rest).length ? JSON.stringify(rest, null, 2) : undefined;
 	return {

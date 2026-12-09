@@ -3,8 +3,12 @@ import type { PiEntry } from "../shared/protocol.ts";
 import type { Kinds, RarebitItem } from "./views/rarebit.ts";
 import type { FindAsk } from "../shared/search.ts";
 
-/** Bump when the entry index changes; every Session then rebuilds its entries. */
-export const DERIVATION_VERSION = 9;
+/**
+ * Bump when the entry index changes; every Session then rebuilds its entries.
+ * The durable line adds its own shapes to main's, so its number is never one that main uses.
+ * 11: main's 10 (unbounded tool-args previews) plus the durable shapes (the durable line used 9 before).
+ */
+export const DERIVATION_VERSION = 11;
 export const derivedVersion = (source: string) => `${DERIVATION_VERSION}:${source}`;
 export const sameIndex = (version: string) => version.startsWith(`${DERIVATION_VERSION}:`);
 /** Bump when `derive` adds or changes a Session summary field; unchanged Sessions then re-derive without an index rebuild. */
