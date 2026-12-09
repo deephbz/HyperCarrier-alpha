@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chromium, webkit, type Browser, type BrowserContextOptions, type BrowserType, type Page } from "playwright";
+import { chromium, webkit, type APIResponse, type Browser, type BrowserContextOptions, type BrowserType, type Page } from "playwright";
 import { build } from "vite";
 // @ts-ignore: shared browser discovery is plain ESM.
 import { findChrome } from "../scripts/perf/browser.mjs";
@@ -232,6 +232,34 @@ function phoneWidth(page: Page) {
 	}
 }
 
+/**
+ * Serves this checkout's web/src, built in memory, at the hub's origin: the hub keeps auth and response headers, and
+ * the page body is this checkout's. Each hub fetch asks for its own connection (`Connection: close`). Playwright's
+ * process-wide keep-alive agent sets no idle timeout, so it ignores the hub's `Keep-Alive: timeout=5` and reuses an
+ * idle socket the hub closes. When the hub is busy across that close, it resets the request on the reused socket; the
+ * document then never fires `load` (hub-page-route.test.ts holds the reproduction). A failed fetch aborts its request
+ * and lands in `failures`, so the test names the hub error in its own result rather than a later load timeout.
+ */
+export function routeHubPage(page: Page, origin: string, failures: string[]) {
+	const own = (url: URL) => url.origin === origin && (url.pathname === "/" || files!.has(url.pathname));
+	return page.route(own, async (route) => {
+		const request = route.request();
+		const path = new URL(request.url()).pathname;
+		const file = files!.get(path === "/" ? "/index.html" : path)!;
+		let response: APIResponse;
+		try {
+			response = await route.fetch({ headers: { ...request.headers(), connection: "close" } });
+		} catch (error) {
+			failures.push(`${request.method()} ${path}: ${String((error as Error).message).split("\n")[0]}`);
+			return route.abort("failed").catch(() => {});
+		}
+		// The page carries the hub's build, so the hub serves this page's writes. The hub and this fixture run from one
+		// checkout and compute one stamp; a checkout without web/dist has no hub index.html to copy the meta from.
+		const body = file.type === "text/html" ? String(file.body).replace("</head>", `<meta name="ampi-build" content="${hubBuild}" />\n</head>`) : file.body;
+		return route.fulfill({ response, status: 200, body: typeof body === "string" ? body : Buffer.from(body), contentType: file.type });
+	});
+}
+
 export async function open(t: TestContext, engine: string, type: BrowserType, path: string | undefined, { display, route = LEAD, context: options, suppressResize = false, waitForPhoneLayout = true, recordResize = false, fixture = "demo", beforeNavigate, fixtureKey = fixture, holdProseIndex = false, holdProseIndexAfterStart = false, stressSessions, waitForEntry = true, earlyStart = false, recordSearch = false, seedArcs = true }: { display?: Record<string, number>; route?: string; context?: BrowserContextOptions; suppressResize?: boolean; waitForPhoneLayout?: boolean; recordResize?: boolean; fixture?: DemoDataMode; beforeNavigate?: (page: Page) => void | Promise<void>; fixtureKey?: string; holdProseIndex?: boolean; holdProseIndexAfterStart?: boolean; stressSessions?: number; waitForEntry?: boolean; earlyStart?: boolean; recordSearch?: boolean; seedArcs?: boolean } = {}): Promise<Page> {
 	// A fulfilled document loses its loopback address space; Chromium's Local Network Access check then blocks the hub socket.
 	const args = engine === "chromium" ? ["--disable-features=LocalNetworkAccessChecks"] : [];
@@ -247,17 +275,9 @@ export async function open(t: TestContext, engine: string, type: BrowserType, pa
 	const errors: string[] = [];
 	page.on("pageerror", (e) => errors.push(e.message));
 	t.after(() => assert.deepEqual(errors, [], "no page error"));
-	// The hub keeps auth and data; the page is this checkout's web/src, built in memory.
-	const own = (url: URL) => url.origin === hub.origin && (url.pathname === "/" || files!.has(url.pathname));
-	await page.route(own, async (route) => {
-		const path = new URL(route.request().url()).pathname;
-		const file = files!.get(path === "/" ? "/index.html" : path)!;
-		const response = await route.fetch();
-		// The page carries the hub's build, so the hub serves this page's writes. The hub and this fixture run from one
-		// checkout and compute one stamp; a checkout without web/dist has no hub index.html to copy the meta from.
-		const body = file.type === "text/html" ? String(file.body).replace("</head>", `<meta name="ampi-build" content="${hubBuild}" />\n</head>`) : file.body;
-		return route.fulfill({ response, status: 200, body: typeof body === "string" ? body : Buffer.from(body), contentType: file.type });
-	});
+	const fetchFailures: string[] = [];
+	t.after(() => assert.deepEqual(fetchFailures, [], "every hub fetch for the page succeeds"));
+	await routeHubPage(page, hub.origin, fetchFailures);
 	await page.addInitScript(({ display, suppressResize, recordResize, recordSearch }) => {
 		if (recordSearch) {
 			const send = WebSocket.prototype.send;
