@@ -2,12 +2,12 @@ import "./bound.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ENGINES, frames, gap, grown, newButton, offsetOf, open, scrollAway, view } from "./thread-scroll-fixture.ts";
-import { engineSkip } from "./engines.ts";
+import { chromiumCase, engineSkip } from "./engines.ts";
 
 // A frozen window extends downward under a reader away from the end (see thread-scroll-hold.test.ts), in both engines
 // while a reply streams. thread-scroll-fragment.test.ts holds a split entry's fragment across extensions and trims.
 
-test("scroll hold: scrolling to the bottom of a frozen window extends it downward and keeps the read entry in place", async (t) => {
+test("scroll hold: scrolling to the bottom of a frozen window extends it downward and keeps the read entry in place", chromiumCase, async (t) => {
 	const { page, send } = await open(t, 200);
 	await scrollAway(page);
 	send({ ...view(320) });
@@ -89,7 +89,7 @@ for (const engine of ENGINES) test(`scroll hold (${engine}): a scroll after the 
 	assert.equal(await newButton(page).count(), 1, "the reader is still away; \"↓ new\" stays");
 });
 
-test("scroll hold: a busy thread shows \"working…\" to a reader away from the end; G clears it", async (t) => {
+test("scroll hold: a busy thread shows \"working…\" to a reader away from the end; G clears it", chromiumCase, async (t) => {
 	const { page, send } = await open(t, 200);
 	await scrollAway(page);
 	const status = page.locator("[data-region=transcript] .new-below");

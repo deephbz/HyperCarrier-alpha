@@ -93,6 +93,22 @@ export async function waitForProgress<T>(poll: () => Promise<T | undefined>, wit
 	}
 }
 
+/** The thread ID of each Session file under `dir`: `pi:` and the header `id` of every .jsonl file. */
+export function fixtureThreadIds(dir: string): string[] {
+	return readdirSync(dir, { recursive: true }).map(String).filter((path) => path.endsWith(".jsonl"))
+		.map((path) => `pi:${(JSON.parse(readFileSync(join(dir, path), "utf8").split("\n", 1)[0]!) as { id: string }).id}`);
+}
+
+type ThreadsFeed = { threads: Record<string, unknown>; indexing?: boolean };
+/**
+ * A huge hub is ready when its feed lists every Session the fixture wrote. The feed keeps growing after `indexing`
+ * clears, while the Host copies Sessions; the stress Sessions are only part of the fixture, and the 1,200-entry content
+ * Session often arrives last. A test that picks a row by position needs the whole list: a late row sorts in above it.
+ */
+export function hugeFeedReady(state: ThreadsFeed | undefined, expected: readonly string[]): state is ThreadsFeed {
+	return !!state && !state.indexing && expected.every((id) => id in state.threads);
+}
+
 export async function startHub(mode: DemoDataMode, early = false, holdProseIndex = false, seedArcs = true, beforeHugeReadiness?: () => Promise<void>, stressSessions?: number, holdProseIndexAfterStart = false): Promise<DemoHub> {
 	hubBuild = stamp().id;
 	const run = mkdtempSync(join(tmpdir(), "ampi-resize-"));
@@ -173,11 +189,14 @@ export async function startHub(mode: DemoDataMode, early = false, holdProseIndex
 			// The lead is live once the demo Host reads its fake Herdr; only then does a file append stream to the page.
 			await wait("live lead", async () => ((await threadsSnapshot(read)).find((t) => t.id === "pi:sess-lead")?.live ? true : undefined));
 			if (mode === "huge") {
+				// scripts/pi-demo.ts writes every fixture Session before the hub prints its URL.
+				const expected = fixtureThreadIds(join(demo, "agent/sessions"));
+				assert.ok(expected.length > (stressSessions ?? 1000), `the huge fixture holds its stress Sessions and the base Sessions: ${expected.length}`);
 				if (beforeHugeReadiness) await beforeHugeReadiness();
 				else await waitForProgress(
-					async () => await topicSnapshot({ ...read, topic: { kind: "threads" } }) as { threads: Record<string, unknown>; indexing?: boolean },
-					(state) => `${Object.keys(state?.threads ?? {}).length}:${state?.indexing ?? "unknown"}`,
-					(state): state is { threads: Record<string, unknown>; indexing?: boolean } => Object.keys(state?.threads ?? {}).length >= (stressSessions ?? 1000) && !state?.indexing,
+					async () => await topicSnapshot({ ...read, topic: { kind: "threads" } }) as ThreadsFeed,
+					(state) => `${Object.keys(state?.threads ?? {}).length}/${expected.length}:${state?.indexing ?? "unknown"}`,
+					(state): state is ThreadsFeed => hugeFeedReady(state, expected),
 				).catch((error) => { throw new Error(`demo hub: huge Session feed ${error.message}. Log tail: ${readFileSync(log, "utf8").slice(-600).replace(/k=[0-9a-f]+/g, "k=<redacted>")}`); });
 			}
 			// A cold hub derives the lead's transcript first; a page opened before that shows "Loading…" for long.

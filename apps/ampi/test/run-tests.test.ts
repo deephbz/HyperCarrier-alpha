@@ -204,6 +204,28 @@ test("test runner: the shards of a lane are disjoint and together list every fil
 	assert.equal(bad.status, 2, bad.stdout + bad.stderr);
 });
 
+// 2026-12-09, Alpha run 48232075914: the macOS WebKit job ran 16 engine-less Chromium cases of thread-scroll-hold.test.ts
+// on the runner's Chrome, and the file passed its 180 s bound. A deselected engine refuses to launch, at the call.
+test("engine selection: launching an engine the run does not select throws the case's missing declaration", () => {
+	const probe = `const { chromium, webkit } = await import("playwright"); await import(${JSON.stringify(join(import.meta.dirname, "engines.ts"))});
+		for (const type of [chromium, webkit]) for (const launch of ["launch", "launchPersistentContext", "launchServer"]) {
+			// A selected engine keeps Playwright's own method; calling it would start a browser.
+			if (type[launch] === Object.getPrototypeOf(type)[launch]) { console.log(type.name() + " " + launch + ": Playwright's"); continue; }
+			let thrown; try { type[launch](); } catch (error) { thrown = error.message; }
+			console.log(type.name() + " " + launch + ": " + (thrown ?? "returned"));
+		}`;
+	const run = (engines: string) => spawnSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: import.meta.dirname, encoding: "utf8", timeout: 30_000, env: { ...process.env, AMPI_TEST_ENGINES: engines } });
+	const webkitOnly = run("webkit");
+	assert.equal(webkitOnly.status, 0, webkitOnly.stderr);
+	const refusal = 'AMPI_TEST_ENGINES=webkit does not select chromium, and this case launched it. A case that opens chromium declares { skip: engineSkip("chromium") } (test/engines.ts).';
+	assert.deepEqual(webkitOnly.stdout.trim().split("\n"), [
+		`chromium launch: ${refusal}`, `chromium launchPersistentContext: ${refusal}`, `chromium launchServer: ${refusal}`,
+		"webkit launch: Playwright's", "webkit launchPersistentContext: Playwright's", "webkit launchServer: Playwright's",
+	]);
+	const chromiumOnly = run("chromium");
+	assert.match(chromiumOnly.stdout, /^webkit launch: AMPI_TEST_ENGINES=chromium does not select webkit/m, chromiumOnly.stderr);
+});
+
 // 2026-10-31, gate at load 16: `--list` exited before a 4 KiB pipe drained, and the shard check saw a short list.
 test("script output: a script that writes more than its pipe holds and calls process.exit loses no byte to a slow reader", () => {
 	const child = `require(${JSON.stringify(join(scripts, "stdio-sync.cjs"))}); process.stdout.write("x".repeat(1 << 20)); process.exit(0);`;

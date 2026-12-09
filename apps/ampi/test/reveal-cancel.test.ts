@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit, type Page } from "playwright";
-import { engineSkip } from "./engines.ts";
+import { chromiumCase, engineSkip } from "./engines.ts";
 import { catchAllRoute } from "./catch-all-route.ts";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
@@ -130,7 +130,7 @@ const targetInView = (page: Page) => page.evaluate((id) => {
 	return r.bottom > box.top && r.top < box.bottom;
 }, TARGET);
 
-test("reveal cancel: G before the history reply keeps the reader at the newest end, following", async (t) => {
+test("reveal cancel: G before the history reply keeps the reader at the newest end, following", chromiumCase, async (t) => {
 	const { page, history, afterReply, publish } = await open(t);
 	await reveal(page, history);
 	await page.locator(".scroll").focus();
@@ -144,7 +144,7 @@ test("reveal cancel: G before the history reply keeps the reader at the newest e
 	assert.equal((await place(page)).end, true, "the reader still follows arrivals");
 });
 
-test("reveal cancel: a Find close before the history reply leaves the reader in place", async (t) => {
+test("reveal cancel: a Find close before the history reply leaves the reader in place", chromiumCase, async (t) => {
 	const { page, history, afterReply } = await open(t);
 	await page.getByRole("button", { name: "Find in this Session", exact: true }).click();
 	await page.getByRole("textbox", { name: "Find in Session", exact: true }).fill("Question 10");
@@ -183,7 +183,7 @@ for (const engine of ["chromium", "webkit"] as const) for (const [name, scroll] 
 	assert.ok(Math.abs(rowAfter - row.top) <= 2, "the row the reader scrolled to keeps its screen position");
 });
 
-test("reveal cancel: sending does not replace the pending history reveal", async (t) => {
+test("reveal cancel: sending does not replace the pending history reveal", chromiumCase, async (t) => {
 	const { page, history, afterReply } = await open(t);
 	await reveal(page, history);
 	const composer = page.getByRole("textbox", { name: "Message the agent", exact: true });
@@ -194,7 +194,7 @@ test("reveal cancel: sending does not replace the pending history reveal", async
 	assert.equal((await place(page)).end, false);
 });
 
-test("reveal cancel: a Session switch and return before the history reply return to the reader's place", async (t) => {
+test("reveal cancel: a Session switch and return before the history reply return to the reader's place", chromiumCase, async (t) => {
 	const { page, history, afterReply, threads } = await open(t);
 	await reveal(page, history);
 	const before = await anchor(page);
@@ -210,7 +210,7 @@ test("reveal cancel: a Session switch and return before the history reply return
 	assert.ok(Math.abs(after.top - before.top) <= 2, "the reader is back at their place in the Session");
 });
 
-test("reveal cancel: a lens toggle and a resize before the history reply keep the reveal", async (t) => {
+test("reveal cancel: a lens toggle and a resize before the history reply keep the reveal", chromiumCase, async (t) => {
 	const { page, history, afterReply } = await open(t);
 	await reveal(page, history);
 	await page.getByLabel("Transcript mode").first().getByText("Chat", { exact: true }).click();
