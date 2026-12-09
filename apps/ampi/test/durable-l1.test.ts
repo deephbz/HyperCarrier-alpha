@@ -16,7 +16,7 @@ import { teamPlugin } from "../src/plugins/team.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Browser } from "./helpers.ts";
 import { ALL_COVERS, HISTORY_COVERS, historySpend, spendSuffix } from "../src/shared/spend.ts";
-import { control, fixture } from "./pi-fixtures.ts";
+import { control, fixture, stopFixture } from "./pi-fixtures.ts";
 import { href, parseRef, parseRoute, threadRef } from "../web/src/util.ts";
 
 /** Normalize exact fixture identities only. Keep every field, array order, number, and unknown value. */
@@ -112,13 +112,15 @@ test("durable L1 skeleton: Pi owner scenario records frames, checkpoints, effect
 		browser?.ws.terminate();
 		await hub.close();
 		await new Promise<void>((done) => ctl.close().once("close", done));
+		// The Arc resident is detached and outlives the Hub; it can still write its store. Stop it before removal.
+		await stopFixture(f);
 		const effects = { control: ctl.requests, submissions: ctl.submissions, herdr: f.herdrCalls() };
 		writeFileSync(join(proof, "frames.jsonl"), frames.map(line).join(""));
 		writeFileSync(join(proof, "checkpoints.json"), JSON.stringify(checkpoints, null, 2) + "\n");
 		writeFileSync(join(proof, "effects.json"), JSON.stringify(effects, null, 2) + "\n");
 		rmSync(f.dir, { recursive: true, force: true });
 		const wallMs = Math.round(performance.now() - started);
-		writeFileSync(join(proof, "receipt.json"), JSON.stringify({ schema: "ampi-durable-l1/1", backend: "pi", status: error ? "failed" : "passed", error, revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), dirty: execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim().split("\n"), wallMs, frames: frames.length, checkpoints: checkpoints.map((c) => c.name), frameSha256: createHash("sha256").update(frames.map(line).join("")).digest("hex"), sourceSha256: createHash("sha256").update(readFileSync(new URL(import.meta.url))).digest("hex"), apiSpendUsd: 0, cleanup: "WebSocket terminated; hub closed; control listener closed; fixture removed", durableParity: "pending" }, null, 2) + "\n");
+		writeFileSync(join(proof, "receipt.json"), JSON.stringify({ schema: "ampi-durable-l1/1", backend: "pi", status: error ? "failed" : "passed", error, revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), dirty: execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim().split("\n"), wallMs, frames: frames.length, checkpoints: checkpoints.map((c) => c.name), frameSha256: createHash("sha256").update(frames.map(line).join("")).digest("hex"), sourceSha256: createHash("sha256").update(readFileSync(new URL(import.meta.url))).digest("hex"), apiSpendUsd: 0, cleanup: "WebSocket terminated; hub closed; control listener closed; Arc resident stopped; fixture removed", durableParity: "pending" }, null, 2) + "\n");
 		console.log(`L1 Pi ${error ? "FAIL" : "PASS"}: ${wallMs} ms, ${frames.length} frames; proof ${proof}`);
 	}
 });
@@ -583,7 +585,7 @@ test("durable L1 paired capture: shared owner scenario reports control and reade
 			env: { HOME: f.dir, PATH: `${bin}:${process.env.PATH ?? ""}`, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") },
 		}] }, { token: "d".repeat(64) });
 		let piBrowser: Browser | undefined;
-		cleanupPi = async () => { piBrowser?.ws.terminate(); await piHub.close(); await new Promise<void>(done => ctl.close().once("close", done)); rmSync(f.dir, { recursive: true, force: true }); };
+		cleanupPi = async () => { piBrowser?.ws.terminate(); await piHub.close(); await new Promise<void>(done => ctl.close().once("close", done)); await stopFixture(f); rmSync(f.dir, { recursive: true, force: true }); };
 		piBrowser = await attachBrowser(piHub, piFrames);
 		const pi: L1Driver = { backend: "pi", browser: piBrowser, hub: piHub, threadId: "pi:sess-a", frames: piFrames, checkpoints: [],
 			identities: new Map([[home, "<cwd>"], [f.sessionA, "<session-a-path>"], ["pi:sess-a", "<thread-a>"]]), submissions: new Map(), stop: cleanupPi,
