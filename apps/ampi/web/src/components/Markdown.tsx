@@ -24,19 +24,35 @@ const marked = new Marked({
 });
 
 // Parsed HTML outlives the component: returning to a Session reuses it instead of parsing again (latency budget, D15).
+// Bounded by both entry count and total characters so large thinking blocks or streaming prefixes never bloat heap.
 const cache = new Map<string, string>();
 const CACHE_LIMIT = 4000;
-function render(text: string): string {
+const CACHE_MAX_CHARS = 2_000_000;
+const CACHE_ENTRY_MAX_CHARS = 32_768;
+let cacheChars = 0;
+
+function render(text: string, noCache = false): string {
+	if (noCache || text.length > CACHE_ENTRY_MAX_CHARS) return marked.parse(text, { async: false }) as string;
 	let html = cache.get(text);
 	if (html === undefined) {
 		html = marked.parse(text, { async: false }) as string;
-		if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-		cache.set(text, html);
+		const cost = text.length + html.length;
+		if (cost <= CACHE_MAX_CHARS) {
+			while (cache.size >= CACHE_LIMIT || cacheChars + cost > CACHE_MAX_CHARS) {
+				const oldest = cache.keys().next().value;
+				if (oldest === undefined) break;
+				const oldHtml = cache.get(oldest)!;
+				cacheChars -= oldest.length + oldHtml.length;
+				cache.delete(oldest);
+			}
+			cache.set(text, html);
+			cacheChars += cost;
+		}
 	}
 	return html;
 }
 
-export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
-	const html = useMemo(() => render(text), [text]);
+export const Markdown = memo(function Markdown({ text, className, noCache = false }: { text: string; className?: string; noCache?: boolean }) {
+	const html = useMemo(() => render(text, noCache), [text, noCache]);
 	return <div className={`md ${className ?? ""}`} dangerouslySetInnerHTML={{ __html: html }} />;
 });

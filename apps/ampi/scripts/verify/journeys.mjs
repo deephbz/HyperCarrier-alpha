@@ -1030,25 +1030,190 @@ export const journeys = [
         assert.equal(top.length, 0, `${top.length} transcript-level "Preview shortened" rows: ${JSON.stringify(top)}`);
         return { transcriptLevel: top.length };
       });
-      await j.step('card-source-links', 'Open each tool card; read the custom entry and the compaction bodies', async () => {
+      await j.step('card-source-links', 'Open each tool card, custom entry and compaction; full content loads inline with zero duplicate shortened rows', async () => {
         for (const tag of ['600', '9k']) {
           const head = p.locator('.tool .tool-head', { hasText: `cat A19-out-${tag}.txt` }).first();
           if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
         }
-        const links = await p.evaluate(() => {
-          const own = el => el ? [...el.querySelectorAll('details.entry-body')].map(d => d.querySelector('summary')?.textContent ?? '') : ['card not found'];
-          const card = (selector, text) => [...document.querySelectorAll(selector)].find(e => e.textContent.includes(text));
+        const notice = p.locator('.msg.notice', { hasText: 'A19-custom' }).first();
+        if (!(await notice.evaluate(d => d.open))) await notice.locator('summary').first().click();
+        const compaction = p.locator('details.compaction-body').first();
+        if (!(await compaction.evaluate(d => d.open))) await compaction.locator('summary').first().click();
+        await assertEventually(async () => {
+          const s = await p.evaluate(() => {
+            const tool = tag => [...document.querySelectorAll('.tool')].find(e => e.querySelector('.tool-head')?.textContent.includes(`cat A19-out-${tag}.txt`));
+            const card = (selector, text) => [...document.querySelectorAll(selector)].find(e => e.textContent.includes(text));
+            return {
+              out9kLen: tool('9k')?.querySelector('details[data-tool-section="output"] pre')?.textContent?.length ?? 0,
+              customLen: card('.msg.notice', 'A19-custom')?.querySelector('.notice-body')?.textContent?.length ?? 0,
+              compactionLen: card('details.compaction-body', 'A19-compaction')?.textContent?.length ?? 0,
+            };
+          });
+          return s.out9kLen >= 9000 && s.customLen > 1024 && s.compactionLen > 1024;
+        }, 'the 9 KB tool output, custom notice, or compaction summary did not load in full inline', 10_000);
+        const state = await p.evaluate(() => {
           const tool = tag => [...document.querySelectorAll('.tool')].find(e => e.querySelector('.tool-head')?.textContent.includes(`cat A19-out-${tag}.txt`));
+          const card = (selector, text) => [...document.querySelectorAll(selector)].find(e => e.textContent.includes(text));
+          const nestedShortened = [...document.querySelectorAll('.transcript details.entry-body')].length;
           return {
-            'tool result > 256': own(tool('600')),
-            'tool result > 8 KB': own(tool('9k')),
-            'custom entry': own(card('.msg.notice', 'A19-custom')),
-            compaction: own(card('details.compaction-body', 'A19-compaction')),
+            nestedShortened,
+            out600Len: tool('600')?.querySelector('details[data-tool-section="output"] pre')?.textContent?.length ?? 0,
+            out9kLen: tool('9k')?.querySelector('details[data-tool-section="output"] pre')?.textContent?.length ?? 0,
+            customLen: card('.msg.notice', 'A19-custom')?.querySelector('.notice-body')?.textContent?.length ?? 0,
+            compactionLen: card('details.compaction-body', 'A19-compaction')?.textContent?.length ?? 0,
           };
         });
-        const missing = Object.entries(links).filter(([, labels]) => !labels.some(l => /Read source entry/.test(l))).map(([card]) => card);
-        assert.equal(missing.length, 0, `no source link inside the card for: ${missing.join(', ')} (${JSON.stringify(links)})`);
-        return links;
+        assert.equal(state.nestedShortened, 0, `unexpected nested shortened disclosures: ${JSON.stringify(state)}`);
+        assert(state.out600Len >= 600, `600-byte tool output stayed clipped: ${JSON.stringify(state)}`);
+        assert(state.out9kLen >= 9000, `9 KB tool output stayed clipped: ${JSON.stringify(state)}`);
+        assert(state.customLen > 1024, `custom notice stayed clipped: ${JSON.stringify(state)}`);
+        assert(state.compactionLen > 1024, `compaction summary stayed clipped: ${JSON.stringify(state)}`);
+        return state;
+      });
+    },
+  },
+  {
+    id: 'T3u', feature: 't3-open-session.md', title: 'Chat mode Layer-2 expansion: thinking Markdown, independent Args/Output, inline pills, single-item direct expand',
+    async run(j) {
+      const p = j.page;
+      const id = 'sess-verify-t3u';
+      let entryReqCount = 0;
+      p.on('websocket', ws => {
+        ws.on('framesent', f => { try { const m = JSON.parse(String(f.payload)); if (m.t === 'req' && m.op === 'thread.entry') entryReqCount++; } catch {} });
+      });
+      await j.step('open', 'Add the T3u Session with single-item clipped runs, long Markdown thinking, >48KB output, and large tool calls; verify 0 RPCs on Full mount, then switch to Chat', async () => {
+        const dir = join(j.state.demo, 'agent/sessions/--work-verify-t3u--');
+        mkdirSync(dir, { recursive: true });
+        const t0 = Date.now() - 120_000, at = s => new Date(t0 + s * 1000).toISOString();
+        const usage = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: { total: 0.001 } };
+        const assistant = (key, parentId, s, stopReason, content) => ({ type: 'message', id: `${id}-${key}`, parentId, timestamp: at(s), message: { role: 'assistant', model: 'claude-sonnet-5-5', provider: 'anthropic', stopReason, usage, timestamp: t0 + s * 1000, content } });
+        const toolRes = (key, parentId, s, callId, toolName, text, isError = false) => ({ type: 'message', id: `${id}-${key}`, parentId, timestamp: at(s), message: { role: 'toolResult', toolCallId: callId, toolName, content: [{ type: 'text', text }], isError, timestamp: t0 + s * 1000 } });
+        const soleLongThinking = `**Single thinking** with \`code\`.\n\n${'Clipped sole thinking detail. '.repeat(45)}\n\nT3U_SOLE_THINK_END`;
+        const longThinking = `T3U_THINK_START: **Key insight** with \`inline_code\`.\n\n- bullet one\n- bullet two\n\n${'Detailed reasoning paragraph. '.repeat(50)}\n\nT3U_THINK_END`;
+        const longCmd = `echo T3U_CMD_START && ${'echo step && '.repeat(180)}echo T3U_CMD_END`;
+        const bigEdits = [{ oldText: 'old_line\n'.repeat(160), newText: 'new_line\n'.repeat(160) }, { oldText: 'tail_old', newText: 'T3U_EDIT_END' }];
+        const over48k = `T3U_OVER48K_START\n${'0123456789abcdef log row payload line.\n'.repeat(1800)}`;
+        writeFileSync(join(dir, 'verify-t3u.jsonl'), [
+          { type: 'session', version: 3, id, timestamp: at(0), cwd: '/work/verify-t3u' },
+          // Turn 1: single clipped thinking run followed by prose, then single clipped edit run followed by prose
+          { type: 'message', id: `${id}-u1`, parentId: null, timestamp: at(1), message: { role: 'user', content: [{ type: 'text', text: 'Check single-item runs first.' }], timestamp: t0 + 1000 } },
+          assistant('a1', `${id}-u1`, 2, 'toolUse', [
+            { type: 'thinking', thinking: soleLongThinking },
+            { type: 'text', text: 'Running one clipped edit next.' },
+            { type: 'toolCall', id: `${id}-c-sole`, name: 'edit', arguments: { path: 'src/SoleEdit.tsx', edits: bigEdits } },
+          ]),
+          toolRes('r1', `${id}-a1`, 3, `${id}-c-sole`, 'edit', 'Applied 2 edits to src/SoleEdit.tsx'),
+          assistant('a2', `${id}-r1`, 4, 'stop', [{ type: 'text', text: 'Single-item checks done.' }]),
+          // Turn 2: multi-item run with long thinking, >2000-char bash + >48KB output, read with extra arg, and >2KB edit
+          { type: 'message', id: `${id}-u2`, parentId: `${id}-a2`, timestamp: at(5), message: { role: 'user', content: [{ type: 'text', text: 'Run multi-tool inspection.' }], timestamp: t0 + 5000 } },
+          assistant('a3', `${id}-u2`, 6, 'toolUse', [
+            { type: 'thinking', thinking: longThinking },
+            { type: 'toolCall', id: `${id}-c-bash`, name: 'bash', arguments: { command: longCmd } },
+            { type: 'toolCall', id: `${id}-c-read`, name: 'read', arguments: { path: 'src/ThreadView.tsx', offset: 10, limit: 25, encoding: 'utf8' } },
+            { type: 'toolCall', id: `${id}-c-edit`, name: 'edit', arguments: { path: 'src/ToolCall.tsx', edits: bigEdits } },
+          ]),
+          toolRes('r2', `${id}-a3`, 7, `${id}-c-bash`, 'bash', over48k),
+          toolRes('r3', `${id}-r2`, 8, `${id}-c-read`, 'read', 'read ok'),
+          toolRes('r4', `${id}-r3`, 9, `${id}-c-edit`, 'edit', 'Applied 2 edits'),
+          assistant('a4', `${id}-r4`, 10, 'stop', [{ type: 'text', text: 'T3U_DONE' }]),
+        ].map(r => JSON.stringify(r)).join('\n') + '\n');
+        const thread = `pi:${id}`;
+        await assertEventually(async () => (await threadsOf(j.state)).some(t => t.id === thread), `the hub does not list ${thread}`, 20_000);
+        await j.goto(`#/h/devbox/t/${encodeURIComponent(thread)}`, p.getByText('T3U_DONE', { exact: false }).first());
+        await j.settle();
+        assert.equal(entryReqCount, 0, `Full-mode mount fired ${entryReqCount} thread.entry RPCs before any user click`);
+        await p.getByRole('button', { name: 'Chat', exact: true }).click();
+        await p.locator('.rb-tools summary').first().waitFor({ timeout: 5000 });
+        return { thread, mountEntryReqs: entryReqCount };
+      });
+      await j.step('single-item-direct-expand', 'Click single clipped thinking run and single clipped edit run; both expand and load full inline without double expansion', async () => {
+        const thinkingRun = p.locator('.rb-tools').nth(0);
+        await thinkingRun.locator('summary').first().click();
+        await assertEventually(async () => (await thinkingRun.innerText()).includes('T3U_SOLE_THINK_END'), 'single clipped thinking did not auto-load full on 1 click', 10_000);
+        const tState = await thinkingRun.evaluate(el => ({
+          nestedThinkingDetails: el.querySelectorAll('details.thinking').length,
+          strongText: el.querySelector('.thinking-md strong')?.textContent ?? '',
+          codeText: el.querySelector('.thinking-md code')?.textContent ?? '',
+        }));
+        assert.equal(tState.nestedThinkingDetails, 0, `single-thinking run rendered a redundant nested Thinking disclosure: ${JSON.stringify(tState)}`);
+        assert.equal(tState.strongText, 'Single thinking');
+        assert.equal(tState.codeText, 'code');
+
+        const soleToolRun = p.locator('.rb-tools').nth(1);
+        await soleToolRun.locator('summary').first().click();
+        await assertEventually(async () => (await soleToolRun.innerText()).includes('T3U_EDIT_END'), 'single clipped edit did not auto-expand and load full diff on 1 click', 10_000);
+        const soleState = await soleToolRun.evaluate(el => ({
+          expanded: el.querySelector('.tool-head')?.getAttribute('aria-expanded'),
+          argsOpen: Boolean(el.querySelector('details[data-tool-section="args"]')?.open),
+          diffAdds: el.querySelectorAll('.diff .add').length,
+        }));
+        assert.equal(soleState.expanded, 'true', `single-tool run did not auto-expand its sole tool: ${JSON.stringify(soleState)}`);
+        assert.equal(soleState.argsOpen, true);
+        assert(soleState.diffAdds >= 160, `single clipped edit rendered too few diff lines: ${JSON.stringify(soleState)}`);
+        return { tState, soleState };
+      });
+      await j.step('multi-run-thinking-and-pills', 'Expand multi-item run: long thinking loads full Markdown once; inline Args/Out pills open and close cleanly; P3 >48KB truncation and read extra keys show', async () => {
+        const multiRun = p.locator('.rb-tools').nth(2);
+        await multiRun.locator('summary').first().click();
+        await multiRun.locator('details.thinking summary').first().click();
+        await assertEventually(async () => (await multiRun.locator('details.thinking').first().innerText()).includes('T3U_THINK_END'), 'long thinking did not load in full on 1 click', 10_000);
+        const think = await multiRun.locator('details.thinking').first().evaluate(el => ({
+          startCount: el.innerText.split('T3U_THINK_START').length - 1,
+          hasStrong: el.querySelectorAll('strong').length > 0,
+          hasList: el.querySelectorAll('li').length >= 2,
+          rawStars: el.innerText.includes('**'),
+          nestedShortened: el.querySelectorAll('details.entry-body').length,
+        }));
+        assert.deepEqual(think, { startCount: 1, hasStrong: true, hasList: true, rawStars: false, nestedShortened: 0 });
+
+        // Click Args pill directly on the long bash tool, then re-click Args pill to confirm tool collapses cleanly (no orphan empty body)
+        const bashTool = multiRun.locator('.tool', { has: p.locator('.tool-head', { hasText: 'T3U_CMD_START' }) }).first();
+        await bashTool.locator('.tool-pill', { hasText: 'Args' }).click();
+        await assertEventually(async () => (await bashTool.innerText()).includes('T3U_CMD_END'), 'full >2000-char bash command did not load via Args pill', 10_000);
+        await bashTool.locator('.tool-pill', { hasText: 'Args' }).click();
+        await j.settle();
+        assert.equal(await bashTool.locator('.tool-head').getAttribute('aria-expanded'), 'false', 're-clicking sole open pill left empty expanded tool body');
+
+        // Click Out pill directly on >48KB output: verify P3 truncation cue is visible at top & in section header without scrolling
+        await bashTool.locator('.tool-pill', { hasText: /^Out/ }).click();
+        await assertEventually(async () => (await bashTool.locator('.tool-truncation-note').count()) === 1, '>48KB truncation note did not appear', 10_000);
+        const overState = await bashTool.evaluate(el => {
+          const headMeta = el.querySelector('details[data-tool-section="output"] .tool-section-meta')?.textContent ?? '';
+          const note = el.querySelector('.tool-truncation-note');
+          const pre = el.querySelector('details[data-tool-section="output"] pre');
+          const nestedButtons = el.querySelectorAll('button button, [role="button"] button, summary button').length;
+          return {
+            headMeta,
+            noteText: note?.textContent ?? '',
+            noteBeforePre: Boolean(note && pre && (note.compareDocumentPosition(pre) & Node.DOCUMENT_POSITION_FOLLOWING)),
+            outStartCount: el.innerText.split('T3U_OVER48K_START').length - 1,
+            nestedShortened: el.querySelectorAll('details.entry-body').length,
+            nestedButtons,
+          };
+        });
+        assert.match(overState.headMeta, /truncated/i, `output header dropped truncation cue: ${JSON.stringify(overState)}`);
+        assert.equal(overState.noteBeforePre, true, 'truncation note must appear above <pre> so it is visible without scrolling');
+        assert.equal(overState.outStartCount, 1);
+        assert.equal(overState.nestedShortened, 0);
+        assert.equal(overState.nestedButtons, 0, 'no interactive button may be nested inside button or summary');
+
+        // Verify read tool preserves extra JSON argument key beyond offset/limit
+        const readTool = multiRun.locator('.tool', { has: p.locator('.tool-head', { hasText: 'src/ThreadView.tsx' }) }).first();
+        await readTool.locator('.tool-pill', { hasText: 'Args' }).click();
+        await j.settle();
+        assert((await readTool.innerText()).includes('utf8'), 'read tool dropped extra JSON argument key');
+
+        // Click inline Args pill on >2KB edit tool and confirm real Diff markup (not escaped JSON)
+        const editTool = multiRun.locator('.tool', { has: p.locator('.tool-head', { hasText: 'src/ToolCall.tsx' }) }).first();
+        await editTool.locator('.tool-pill', { hasText: 'Args' }).click();
+        await assertEventually(async () => (await editTool.innerText()).includes('T3U_EDIT_END'), 'full edit diff did not load via Args pill', 10_000);
+        const editState = await editTool.evaluate(el => ({
+          diffAdds: el.querySelectorAll('.diff .add').length,
+          diffDels: el.querySelectorAll('.diff .del').length,
+          hasEscapedJson: el.innerText.includes('"oldText"'),
+        }));
+        assert(editState.diffAdds >= 160 && editState.diffDels >= 160 && !editState.hasEscapedJson, `edit did not render real diff: ${JSON.stringify(editState)}`);
+        return { think, overState, editState };
       });
     },
   },
@@ -1418,10 +1583,13 @@ export const journeys = [
         assert(await p.locator('.transcript').getByRole('button', { name: /Show less/i }).count(), 'the full reply has no "Show less" control');
         return { chars: (await msg.innerText()).length };
       });
-      await j.step('open-cards', 'Open every shortened card body', async () => {
-        const opened = await p.locator('.transcript details').evaluateAll(ds => ds.filter(d => /shortened|Show full/i.test(d.querySelector(':scope > summary')?.textContent ?? '') && !d.open).map(d => { d.open = true; return d.querySelector(':scope > summary').textContent.trim(); }));
+      await j.step('open-cards', 'Open every card body so full entries fetch inline', async () => {
+        for (const head of await p.locator('.transcript .tool-head').all()) {
+          if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+        }
+        const opened = await p.locator('.transcript details').evaluateAll(ds => ds.filter(d => !d.open).map(d => { d.open = true; return d.querySelector(':scope > summary')?.textContent?.trim() ?? ''; }));
         for (const b of await p.locator('.transcript').getByRole('button', { name: /^Show full/i }).all()) await b.click();
-        await assertEventually(async () => !(await p.locator('.transcript [role=status]', { hasText: /Reading/ }).count()), 'a card body is still reading', 10_000);
+        await assertEventually(async () => !(await p.locator('.transcript [role=status]', { hasText: /Reading|Loading/ }).count()), 'a card body is still reading', 10_000);
         return { opened };
       });
       await j.step('dom-clean', 'Read the transcript for native entry data', async () => {
@@ -1463,7 +1631,8 @@ export const journeys = [
       });
       await j.step('call-running', 'Read the in-flight bash call', async () => {
         const state = await stateOf(A21.command);
-        assert.equal(state, 'running', `the in-flight call shows "${state}"`);
+        // The in-flight call reads `running` plus its live elapsed time (ce8d6151c), for example `running 58s`.
+        assert.match(state, /^running(?: (?:\d+h )?(?:\d+m )?\d+s)?$/, `the in-flight call shows "${state}"`);
         assert(await tool(A21.command).locator('.tool-head .spinner').count(), 'the in-flight call has no spinner');
         return { state };
       });

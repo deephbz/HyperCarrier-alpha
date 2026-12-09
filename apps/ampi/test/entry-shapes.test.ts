@@ -81,6 +81,27 @@ test("tool args preview: a clipped preview stays within its bound however many t
 	assert.ok(JSON.stringify(near.args).length <= TOOL_ARGS_CHARS, `command and summary serialize to ${JSON.stringify(near.args).length} chars`);
 });
 
+test("tool args preview: full preview keeps long command and paths intact while boundToolArgs enforces TOOL_ARGS_CHARS", () => {
+	const longPath = `src/${"nested-dir/".repeat(28)}file.ts`;
+	assert.ok(longPath.length > 300);
+	const longPaths = [longPath, `alt/${"other-dir/".repeat(28)}mod.ts`];
+	const longCommand = `echo start && ${"x".repeat(2500)} && echo end`;
+	assert.ok(longCommand.length > 2500);
+
+	const fullCmd = toolArgsPreview("bash", { command: longCommand });
+	assert.equal(fullCmd.command, longCommand, "full toolArgsPreview preserves commands beyond 2000 chars");
+	const boundedCmd = boundToolArgs(fullCmd, TOOL_ARGS_CHARS);
+	assert.equal(boundedCmd.clipped, true);
+	assert.equal(boundedCmd.args.omitted?.command, true);
+	assert.ok(JSON.stringify(boundedCmd.args).length <= TOOL_ARGS_CHARS);
+
+	const fullRead = toolArgsPreview("read", { path: longPath, paths: longPaths });
+	assert.equal(fullRead.path, longPath, "full toolArgsPreview preserves paths beyond 220 chars");
+	assert.deepEqual(fullRead.paths, longPaths, "full toolArgsPreview preserves paths[] items beyond 220 chars");
+	const boundedRead = boundToolArgs(fullRead, TOOL_ARGS_CHARS);
+	assert.ok(JSON.stringify(boundedRead.args).length <= TOOL_ARGS_CHARS);
+});
+
 test("tool args preview: any call serializes within the limit, and an unclipped preview is the whole preview", () => {
 	const ctrl = Array.from({ length: 32 }, (_, i) => String.fromCharCode(i)).join("");
 	const calls: [string, Record<string, unknown>][] = [

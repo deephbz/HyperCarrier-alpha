@@ -3,8 +3,12 @@ import type { PiEntry } from "../shared/protocol.ts";
 import type { Kinds, RarebitItem } from "./views/rarebit.ts";
 import type { FindAsk } from "../shared/search.ts";
 
-/** Bump when the entry index changes; every Session then rebuilds its entries. */
-export const DERIVATION_VERSION = 8;
+/**
+ * Bump when the entry index changes; every Session then rebuilds its entries.
+ * 10: tool-args previews lose the 2000-char command and 220-char path cuts (boundToolArgs is the only bound).
+ * 9 is the durable line's number for its own shapes; main skips it so the two lines never share a number.
+ */
+export const DERIVATION_VERSION = 10;
 export const derivedVersion = (source: string) => `${DERIVATION_VERSION}:${source}`;
 export const sameIndex = (version: string) => version.startsWith(`${DERIVATION_VERSION}:`);
 /** Bump when `derive` adds or changes a Session summary field; unchanged Sessions then re-derive without an index rebuild. */

@@ -5,7 +5,7 @@ import { QuoteSelection } from "./QuoteSelection.tsx";
 import { FormRow } from "./FormRow.tsx";
 import { Popover } from "./Popover.tsx";
 import { useHeaderFold } from "./header-fold.ts";
-import type { InjectedMessage, PiEntry, ToolArgsPreview } from "../../../src/shared/protocol.ts";
+import type { InjectedMessage, PiEntry } from "../../../src/shared/protocol.ts";
 import type { ThreadSummary } from "../../../src/shared/protocol.ts";
 import { openCalls } from "../../../src/shared/tool-state.ts";
 import { findHost, hub, readVersioned, refusal, useHosts, useTopic } from "../client.ts";
@@ -16,7 +16,7 @@ import { entryId, entryState, flushEntry, navigate, noteEntry, revealStore } fro
 import { ACTIVITY_LABEL, MOD, attentionOf, clock, go, href, money, tokens } from "../util.ts";
 import { Markdown } from "./Markdown.tsx";
 import { CloseAgentDialog, RelaunchAgentDialog, ResumeAgentDialog } from "./PiDialogs.tsx";
-import { type LiveSlot, ToolArgs, ToolCall, type ToolResult } from "./ToolCall.tsx";
+import { type LiveSlot, ToolCall, type ToolResult } from "./ToolCall.tsx";
 import { longestRunningToolCall, runningToolCalls } from "./tool-elapsed.ts";
 import { RevealScope } from "./reveal-open.ts";
 import { markSeen } from "../seen.ts";
@@ -24,7 +24,8 @@ import { newBelow, newBelowLabel } from "./new-below.ts";
 import { RarebitControls, RarebitJump, RarebitTools, useRarebitLens } from "../views/rarebit/Lens.tsx";
 import { rarebitState } from "../views/rarebit/state.ts";
 import { FindBar, FindFiltered, useFindHighlight, useSessionFind } from "./FindBar.tsx";
-import { EntryBody, fetchEntry, shortenedLabel } from "./EntryBody.tsx";
+import { clearThreadEntryCache, EntryBody, fetchEntry, shortenedLabel, useFullEntry } from "./EntryBody.tsx";
+import { ThinkingBlock } from "./ThinkingBlock.tsx";
 import { PI_BANDS } from "../views/registry.ts";
 import { toolRuns } from "../views/rarebit/tool-runs.ts";
 import { END_BAND, atEnd, useKeepPlace } from "../keep-place.ts";
@@ -52,24 +53,77 @@ function NoticeParts({ message }: { message: InjectedMessage }) {
 	));
 }
 
-/** One extension message as one disclosure row: kind badge, sender and first line; open, its text and, when shortened, the full text in the card. */
-export function NoticeEntry({ entry, host, threadId, fragment }: { entry: Extract<PiEntry, { kind: "custom" }>; host: string; threadId: string; fragment?: string }) {
+/** One extension message as one disclosure row: kind badge, sender and first line; open, its full text in place (no duplicate prefix). */
+export function NoticeEntry({ entry, host, threadId, fragment, defaultOpen = false }: { entry: Extract<PiEntry, { kind: "custom" }>; host: string; threadId: string; fragment?: string; defaultOpen?: boolean }) {
 	const surface = useThreadSurface(host);
-	const message = entry.message ?? surface.noticeMessage?.(entry);
+	const [open, setOpen] = useState(defaultOpen);
+	const { entry: full, loading, error, retry } = useFullEntry(host, threadId, entry.id, Boolean(open && entry.clipped));
+	const resolved = full?.kind === "custom" ? full : entry;
+	const message = resolved.message ?? surface.noticeMessage?.(resolved);
 	const rawExport = surface.rawExport?.(entry);
 	return (
-		<details className="msg notice" data-entry={entry.id} data-fragment={fragment ?? entry.id}>
-			<summary className="disclosure">
+		<details
+			className="msg notice"
+			data-entry={entry.id}
+			data-fragment={fragment ?? entry.id}
+			open={open}
+			onToggle={(e) => {
+				const next = e.currentTarget.open;
+				if (next !== open) setOpen(next);
+			}}
+		>
+			<summary
+				className="disclosure"
+				onClick={(e) => {
+					e.preventDefault();
+					setOpen((v) => !v);
+				}}
+			>
 				<span className={`badge ${message.kind === "alert" ? "attn" : ""}`}>{message.label}</span>
 				{message.sender && <span className="notice-sender">{message.sender}</span>}
 				<span className="notice-first">{firstLine(message.text)}</span>
 				<span className="notice-time">{clock(entry.ts)}</span>
 			</summary>
-			<div className="notice-body">
-				<NoticeParts message={message} />
-				{rawExport && <a className="notice-raw" href={rawExport} target="_blank" rel="noreferrer">Open the raw export</a>}
-				{entry.clipped && <EntryBody host={host} threadId={threadId} entry={entry.id} label={shortenedLabel("Text", entry.clippedBytes)} show={(full) => full.kind === "custom" && <NoticeParts message={full.message} />} />}
-			</div>
+			{open && (
+				<div className="notice-body">
+					{loading && <div className="entry-inline-status" role="status"><span className="spinner" /> Loading full message…</div>}
+					{error && <div className="entry-inline-error" role="alert"><span>{error}</span><button type="button" className="btn ghost small" onClick={retry}>Retry</button></div>}
+					<NoticeParts message={message} />
+					{rawExport && <a className="notice-raw" href={rawExport} target="_blank" rel="noreferrer">Open the raw export</a>}
+				</div>
+			)}
+		</details>
+	);
+}
+
+/** One compaction summary disclosure: loads full summary in place when clipped. */
+function CompactionBody({ entry, host, threadId, defaultOpen = false }: { entry: Extract<PiEntry, { kind: "compaction" }>; host: string; threadId: string; defaultOpen?: boolean }) {
+	const [open, setOpen] = useState(defaultOpen);
+	const { entry: full, loading, error, retry } = useFullEntry(host, threadId, entry.id, Boolean(open && entry.clipped));
+	const summary = full?.kind === "compaction" ? full.summary : entry.summary;
+	return (
+		<details
+			className="compaction-body"
+			open={open}
+			onToggle={(e) => {
+				const next = e.currentTarget.open;
+				if (next !== open) setOpen(next);
+			}}
+		>
+			<summary
+				className="disclosure"
+				onClick={(e) => {
+					e.preventDefault();
+					setOpen((v) => !v);
+				}}
+			>Summary the agent continues from</summary>
+			{open && (
+				<>
+					{loading && <div className="entry-inline-status" role="status"><span className="spinner" /> Loading full summary…</div>}
+					{error && <div className="entry-inline-error" role="alert"><span>{error}</span><button type="button" className="btn ghost small" onClick={retry}>Retry</button></div>}
+					<Markdown text={summary} />
+				</>
+			)}
 		</details>
 	);
 }
@@ -142,19 +196,12 @@ const Entries = memo(function Entries({
 	reveal?: Reveal;
 }) {
 	const results = useMemo(() => {
-		const map = new Map<string, ToolResult & { entry: string; clipped?: boolean; clippedBytes?: number }>();
+		const map = new Map<string, ToolResult>();
 		for (const entry of entries)
 			if (entry.kind === "tool-result")
 				map.set(entry.callId, { text: entry.text, isError: entry.isError, truncated: entry.truncated, entry: entry.id, clipped: entry.clipped, clippedBytes: entry.clippedBytes });
 		return map;
 	}, [entries]);
-	const outputSource = (callId: string) => {
-		const result = results.get(callId);
-		return result?.clipped && <EntryBody host={host} threadId={threadId} entry={result.entry} label={shortenedLabel("Output", result.clippedBytes)} show={(full) => full.kind === "tool-result" && <>
-			<pre>{full.text}</pre>
-			{full.truncated && <div className="hint">The source output is longer than the hub sends.</div>}
-		</>} />;
-	};
 	// Long prose opens inside its message: the full projected entry replaces the preview until "Show less".
 	const [fullEntries, setFullEntries] = useState<ReadonlyMap<string, PiEntry>>(new Map());
 	const [reading, setReading] = useState<{ id: string; error?: string }>();
@@ -177,7 +224,6 @@ const Entries = memo(function Entries({
 			{reading?.id === entry.id && reading.error && <span role="alert">{reading.error}</span>}
 		</div>
 	);
-	const blockOf = (full: PiEntry, test: (b: Extract<PiEntry, { kind: "assistant" }>["blocks"][number], i: number) => boolean) => full.kind === "assistant" ? full.blocks.find(test) : undefined;
 	const slots = new Map<string, LiveSlot>();
 	for (const slot of (live?.tools ?? []) as Any[]) slots.set(String(slot.callId), slot);
 	const parts = useMemo(() => lens ? toolRuns(entries, busy) : [], [entries, lens, busy]);
@@ -187,8 +233,22 @@ const Entries = memo(function Entries({
 	const runningTools = useMemo(() => runningToolCalls(entries, open, !!busy), [entries, open, busy]);
 	const longestRunning = useMemo(() => longestRunningToolCall(runningTools), [runningTools]);
 	const calls = useMemo(() => new Set(entries.flatMap((entry) => entry.kind === "assistant" ? entry.blocks.flatMap((b) => b.type === "tool" ? [b.callId] : []) : [])), [entries]);
+	/** Counts distinct items inside a Chat-mode run so a single-item run expands directly without double disclosure. */
+	const runItemCount = (runEntries: PiEntry[]) => {
+		let n = 0;
+		for (const entry of runEntries) {
+			if (entry.kind === "assistant") {
+				for (const b of entry.blocks) if (b.type === "thinking" || b.type === "tool") n++;
+			} else if (entry.kind === "tool-result") {
+				if (!calls.has(entry.callId)) n++;
+			} else if (entry.kind === "custom" || entry.kind === "compaction" || entry.kind === "reset") {
+				n++;
+			}
+		}
+		return n;
+	};
 	/** `fragment` names this rendered part of the entry: the lens part key, or the entry ID for a whole entry. */
-	const renderEntry = (preview: PiEntry, fragment = preview.id) => {
+	const renderEntry = (preview: PiEntry, fragment = preview.id, soleInRun = false) => {
 				const entry = fullEntries.get(preview.id) ?? preview;
 				const fade = preview.bodyAvailable && !fullEntries.has(preview.id);
 				const lastText = entry.kind === "assistant" ? entry.blocks.findLastIndex((b) => b.type === "text" && b.text.trim() !== "") : -1;
@@ -215,27 +275,33 @@ const Entries = memo(function Entries({
 									block.type === "text" ? (
 										i === lastText && fade ? <div key={i} className="clip-fade"><Markdown text={block.text} /></div> : <Markdown key={i} text={block.text} />
 									) : block.type === "thinking" ? (
-										<details key={i} className="thinking">
-											<summary className="disclosure">Thinking</summary>
-											<div className="body">{block.text}</div>
-											{block.clipped && <EntryBody host={host} threadId={threadId} entry={entry.id} label="Thinking shortened" show={(full) => <div className="body">{(blockOf(full, (_, j) => j === i) as { text?: string } | undefined)?.text}</div>} />}
-										</details>
+										<ThinkingBlock
+											key={i}
+											text={block.text}
+											clipped={block.clipped}
+											host={host}
+											threadId={threadId}
+											entryId={entry.id}
+											blockIndex={i}
+											inline={soleInRun}
+										/>
 									) : block.type === "tool" ? (
 										<ToolCall
 											key={block.callId}
 											name={block.name}
 											args={block.args}
+											argsClipped={block.argsClipped}
+											host={host}
+											threadId={threadId}
+											entryId={entry.id}
+											callId={block.callId}
 											result={results.get(block.callId)}
 											live={slots.get(block.callId)}
 											callOpen={open.has(block.callId)}
 											active={busy}
 											startedAt={runningTools.get(block.callId)?.startedAt}
-											source={block.argsClipped && <EntryBody host={host} threadId={threadId} entry={entry.id} label="Arguments shortened" show={(full) => {
-												const args = (blockOf(full, (b) => b.type === "tool" && b.callId === block.callId) as { args?: ToolArgsPreview } | undefined)?.args;
-												return args && <ToolArgs args={args} />;
-											}} />}
-											outputSource={outputSource(block.callId)}
 											reveal={reveal && results.get(block.callId)?.entry === reveal.entry ? reveal.seq : undefined}
+											defaultOpen={soleInRun}
 										/>
 									) : null,
 								)}
@@ -246,21 +312,19 @@ const Entries = memo(function Entries({
 							</div>
 						);
 					case "tool-result":
-						return lens && !calls.has(entry.callId) ? <div key={entry.id} data-entry={entry.id} data-fragment={fragment}><ToolCall name={entry.name} args={{ summary: "" }} result={results.get(entry.callId)} outputSource={outputSource(entry.callId)} reveal={reveal?.entry === entry.id ? reveal.seq : undefined} /></div> : null;
+						return lens && !calls.has(entry.callId) ? <div key={entry.id} data-entry={entry.id} data-fragment={fragment}><ToolCall name={entry.name} args={null} host={host} threadId={threadId} callId={entry.callId} result={results.get(entry.callId)} reveal={reveal?.entry === entry.id ? reveal.seq : undefined} defaultOpen={soleInRun} /></div> : null;
 					case "compaction": {
-						const more = entry.clipped && <EntryBody host={host} threadId={threadId} entry={entry.id} label={shortenedLabel("Summary", entry.clippedBytes)} show={(full) => full.kind === "compaction" && <Markdown text={full.summary ?? ""} />} />;
-						if (CompactionRow) return <CompactionRow key={entry.id} entry={entry} host={host} threadId={threadId} fragment={fragment} compactions={compactions} more={more} />;
+						if (CompactionRow) {
+							const more = entry.clipped && <EntryBody host={host} threadId={threadId} entry={entry.id} label={shortenedLabel("Summary", entry.clippedBytes)} show={(full) => full.kind === "compaction" && <Markdown text={full.summary ?? ""} />} />;
+							return <CompactionRow key={entry.id} entry={entry} host={host} threadId={threadId} fragment={fragment} compactions={compactions} more={more} />;
+						}
 						return (
 							<Fragment key={entry.id}>
 								<div className="compaction" data-entry={entry.id} data-fragment={fragment}>
 									Context compacted{entry.reason ? ` (${entry.reason})` : ""} ·{" "}
 									{entry.summary?.startsWith("## Working-state summary") ? "HC summary with Rarebit record" : "native summary"} · {clock(entry.ts)}
 								</div>
-								<details className="compaction-body">
-									<summary className="disclosure">Summary the agent continues from</summary>
-									<Markdown text={entry.summary} />
-									{more}
-								</details>
+								<CompactionBody entry={entry} host={host} threadId={threadId} defaultOpen={soleInRun} />
 							</Fragment>
 						);
 					}
@@ -271,15 +335,17 @@ const Entries = memo(function Entries({
 							</div>
 						);
 					case "custom":
-						return <NoticeEntry key={entry.id} entry={entry} host={host} threadId={threadId} fragment={fragment} />;
+						return <NoticeEntry key={entry.id} entry={entry} host={host} threadId={threadId} fragment={fragment} defaultOpen={soleInRun} />;
 					default:
 						return null;
 				} })();
   return <Fragment key={entry.id}>{rendered}</Fragment>;
 	};
-	return <>{lens ? parts.map((part) => part.kind === "run"
-		? <RarebitTools key={part.id} run={part} runningTool={part.running ? longestRunning : undefined} reveal={reveal && part.entries.some((entry) => entry.id === reveal.entry || entry.id === reveal.holder) ? reveal.seq : undefined}>{part.entries.map((entry, i) => <Fragment key={part.keys[i]}>{renderEntry(entry, part.keys[i])}</Fragment>)}</RarebitTools>
-		: <Fragment key={part.key}>{renderEntry(part.entry, part.key)}</Fragment>) : entries.map((entry) => <Fragment key={entry.id}>{renderEntry(entry)}</Fragment>)}</>;
+	return <>{lens ? parts.map((part) => {
+		if (part.kind !== "run") return <Fragment key={part.key}>{renderEntry(part.entry, part.key)}</Fragment>;
+		const sole = runItemCount(part.entries) === 1;
+		return <RarebitTools key={part.id} run={part} runningTool={part.running ? longestRunning : undefined} reveal={reveal && part.entries.some((entry) => entry.id === reveal.entry || entry.id === reveal.holder) ? reveal.seq : undefined}>{part.entries.map((entry, i) => <Fragment key={part.keys[i]}>{renderEntry(entry, part.keys[i], sole)}</Fragment>)}</RarebitTools>;
+	}) : entries.map((entry) => <Fragment key={entry.id}>{renderEntry(entry)}</Fragment>)}</>;
 });
 
 const NO_LIVE = {};
@@ -332,11 +398,11 @@ function LivePartial({ live }: { live: Any }) {
 				<div className="msg assistant">
 					{(message.content ?? []).map((block: Any, i: number) =>
 						block.type === "text" ? (
-							<Markdown key={i} text={block.text} className="cursor-blink" />
+							<Markdown key={i} text={block.text} className="cursor-blink" noCache />
 						) : block.type === "thinking" ? (
 							<details key={i} className="thinking" open>
 								<summary className="disclosure">Thinking…</summary>
-								<div className="body">{block.thinking}</div>
+								<div className="thinking-body"><Markdown text={block.thinking} className="thinking-md" noCache /></div>
 							</details>
 						) : block.type === "toolCall" ? (
 							<div key={i} className="status-line">
@@ -510,14 +576,15 @@ export function ThreadView({
 		keepPlace.cancelExtend();
 		setOlder([]);
 		setOlderMore(true);
-  setHistoryError(undefined);
+		setHistoryError(undefined);
 		pinned.current = true;
 		held.current = undefined;
 		kept.current = [];
 		last.current = undefined;
 		clearOmitted();
 		setAway(undefined);
-	}, [threadId]);
+		return () => clearThreadEntryCache(host, threadId);
+	}, [host, threadId]);
 	// The newest entries paint first; the rest follow right after, so a switch shows the latest turn at once.
 	const [limit, setLimit] = useState(FIRST_PAINT);
 	const [closing, setClosing] = useState(false);
@@ -1051,7 +1118,7 @@ export function ThreadView({
 				className="scroll"
 				hidden={find.open && find.filter}
 				data-region="transcript"
-				onClickCapture={(event) => { if ((event.target as Element).closest("summary")) keepPlace.action(); }}
+				onClickCapture={(event) => { if ((event.target as Element).closest("summary, .tool-head, .tool-pill")) keepPlace.action(); }}
 				data-end-band={END_BAND}
 				tabIndex={-1}
 				onKeyDown={(event) => {

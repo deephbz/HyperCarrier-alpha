@@ -102,6 +102,7 @@
     "demo-data.test.ts",
     "demo-stress.test.ts",
     "host-kinds.test.ts",
+    "hub-page-route.test.ts",
     "hub-version-skew.test.ts",
     "keep-place-pending-capture.test.ts",
     "notice-entry-render.test.ts",

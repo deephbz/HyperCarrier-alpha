@@ -32,6 +32,7 @@ const REGIONS: Record<string, RegExp | string> = {
 	".slash-menu": /<Popover className="slash-menu /, ".slash-menu-whole-scroll": /<Popover className="slash-menu quiet-scroll"/,
 	".slash-options": /<div className="slash-options quiet-scroll">/,
 	".session-metadata": /<Popover className="session-metadata /, ".tool-body": /<div className="tool-body /,
+	".tool-section-body": /<div className=\{`tool-section-body quiet-scroll/, ".tool-section-body.full-height": /<div className=\{`tool-section-body quiet-scroll/,
 	".rb-header": /<header className="rb-header /, ".rb-scroll": /<div className="rb-scroll /, ".rb-band": /<div className="rb-band /,
 	".rb-tools summary": /<summary className="quiet-scroll">\{run\.entries/, ".cos-scroll": /<div className="cos-scroll /,
 	".ptb-graph-scroll": /<div className="ptb-graph-scroll /,

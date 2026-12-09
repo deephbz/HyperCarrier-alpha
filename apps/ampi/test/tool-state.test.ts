@@ -16,10 +16,29 @@ import { iso, line, setup, toolResult } from "./pi-host-fixtures.ts";
 const web = fileURLToPath(new URL("../web/", import.meta.url));
 let vite: ViteDevServer;
 let ToolCall: (props: object) => unknown, ToolArgs: (props: object) => unknown;
+let entryBodyMod: {
+	putCachedEntry: (h: string, t: string, id: string, v: any) => void;
+	getCachedEntry: (h: string, t: string, id: string) => any;
+	clearThreadEntryCache: (h: string, t: string) => void;
+	entryCacheStats: () => { entries: number; chars: number; inFlight: number };
+	MAX_CACHED_ENTRIES: number;
+};
 
 before(async () => {
-	vite = await createServer({ configFile: `${web}vite.config.ts`, root: web, logLevel: "silent", server: { middlewareMode: true, hmr: false } });
+	vite = await createServer({
+		configFile: `${web}vite.config.ts`,
+		root: web,
+		logLevel: "silent",
+		server: { middlewareMode: true, hmr: false },
+		plugins: [{
+			name: "stub-client-for-ssr",
+			enforce: "pre",
+			resolveId(id) { if (id.endsWith("/client.ts") || id === "./client.ts") return "\0stub-client"; },
+			load(id) { if (id === "\0stub-client") return "export const hub = {}; export const readVersioned = async (fn) => fn();"; },
+		}],
+	});
 	({ ToolCall, ToolArgs } = await vite.ssrLoadModule("/src/components/ToolCall.tsx"));
+	entryBodyMod = (await vite.ssrLoadModule("/src/components/EntryBody.tsx")) as unknown as typeof entryBodyMod;
 });
 after(async () => { await vite?.close(); });
 
@@ -60,12 +79,15 @@ test("tool state: a running Pi call without a live slot shows running, expands, 
 	assert.doesNotMatch(done, /spinner|waiting for output/);
 });
 
-test("tool row: the modeled preview draws the edit diff, the write preview and the Team-tool lines as the raw arguments did", () => {
+test("tool row: the modeled preview draws the edit diff, the write preview, inline pills, and structured arguments", () => {
 	const html = (name: string, raw: object, props: object = {}) =>
 		renderToStaticMarkup(createElement(ToolCall as never, { name, args: toolArgsPreview(name, raw), result: { text: "ok", isError: false }, ...props }));
 	const edit = html("edit", { path: "src/a.ts", edits: [{ oldText: "old line", newText: "new line\nsecond" }] });
 	assert.match(edit, /<span class="arg">src\/a\.ts · 1 edit\(s\)<\/span>/);
 	assert.match(edit, /<div class="diff"><div class="hunk">@@<\/div><div class="del">-old line<\/div><div class="add">\+new line<\/div><div class="add">\+second<\/div><\/div>/);
+	assert.match(edit, /data-tool-section="args"/);
+	assert.match(edit, /data-tool-section="output"/);
+	assert.match(edit, /class="tool-pill on"[^>]*>Args<\/button>/);
 	const write = html("write", { path: "notes.md", content: "one\ntwo\n" }, { callOpen: true, active: true, result: undefined });
 	assert.match(write, /<span class="arg">notes\.md · 2 lines<\/span>/);
 	assert.match(write, /<pre>one\ntwo\n<\/pre>/);
@@ -73,23 +95,50 @@ test("tool row: the modeled preview draws the edit diff, the write preview and t
 	assert.match(task, /<span class="arg">t1 → goal_achieved<\/span>/);
 	const alert = html("alert_send", { kind: "attention", text: "Deploy\nfailed", task_id: "t1" }, { callOpen: true, active: true, result: undefined });
 	assert.match(alert, /<span class="arg">attention: Deploy failed<\/span>/);
-	assert.match(alert, /<div class="label">arguments<\/div><pre>\{\n  &quot;kind&quot;: &quot;attention&quot;/, "the remaining arguments show as JSON");
+	assert.match(alert, /<dt>kind<\/dt><dd><span class="tool-kv-str">attention<\/span><\/dd>/, "structured arguments render cleanly");
+	assert.match(alert, /class="tool-kv-multiline">Deploy\nfailed<\/div>/, "multiline argument strings render with real line breaks");
 	assert.match(html("ensure_worker", { name: "w1", scope: "Build it" }), /<span class="arg">w1 — Build it<\/span>/);
-	const clipped = renderToStaticMarkup(createElement(ToolCall as never, { name: "edit", args: { summary: "src/big.ts · 1 edit(s)", path: "src/big.ts" }, result: { text: "ok", isError: false } }));
-	assert.doesNotMatch(clipped, /class="diff"/, "a clipped preview draws no diff");
+	const clipped = renderToStaticMarkup(createElement(ToolCall as never, { name: "edit", args: { summary: "src/big.ts · 1 edit(s)", path: "src/big.ts" }, argsClipped: true, result: { text: "ok", isError: false } }));
+	assert.doesNotMatch(clipped, /class="diff"/, "a clipped edit does not auto-expand or draw a diff on mount");
+	const sole = html("bash", { command: "ls -la" }, { defaultOpen: true });
+	assert.match(sole, /aria-expanded="true"/, "a sole tool call in a Chat-mode run opens directly");
+	assert.match(sole, /data-tool-section="output" open=""/, "and opens its primary Output section");
 });
 
-test("tool row: a clipped preview says what it dropped, and the shortened-arguments view reads like the arguments", () => {
+test("tool row: a clipped preview says what it dropped, and ToolArgs formats by tool semantics", () => {
 	const row = (name: string, raw: object) =>
 		renderToStaticMarkup(createElement(ToolCall as never, { name, args: boundToolArgs(toolArgsPreview(name, raw), 2048).args, callOpen: true, active: true }));
 	const paths = Array.from({ length: 100 }, (_, i) => `src/${i}/${"p".repeat(200)}`);
 	assert.match(row("grep", { paths }), /\n\+\d+ more paths<\/pre>/);
 	assert.match(row("bash", { command: "c".repeat(5000) }), /c\n…command shortened<\/pre>/);
-	const view = (name: string, raw: object) => renderToStaticMarkup(createElement(ToolArgs as never, { args: toolArgsPreview(name, raw) }));
+	const view = (name: string, raw: object) => renderToStaticMarkup(createElement(ToolArgs as never, { name, args: toolArgsPreview(name, raw) }));
 	const graph = view("task_graph_apply", { operation_id: "op1", tasks: [{ id: "t1", goal: "Build it" }] });
-	assert.doesNotMatch(graph, /\\n|\\&quot;/, "the arguments show as pretty JSON, not escaped JSON");
-	assert.match(graph, /&quot;goal&quot;: &quot;Build it&quot;/);
-	assert.match(view("edit", { path: "src/a.ts", edits: [{ oldText: "a", newText: "b" }] }), /<pre>src\/a\.ts<\/pre><pre>\{\n  &quot;edits&quot;/, "a shortened edit opens with its target, then its edits");
+	assert.doesNotMatch(graph, /\\n|\\&quot;/, "structured arguments never show escaped JSON noise");
+	assert.match(graph, /<dt>goal<\/dt><dd><span class="tool-kv-str">Build it<\/span><\/dd>/);
+	const editFull = view("edit", { path: "src/a.ts", edits: [{ oldText: "a", newText: "b" }] });
+	assert.match(editFull, /<code>src\/a\.ts<\/code>/);
+	assert.match(editFull, /<div class="diff"><div class="hunk">@@<\/div><div class="del">-a<\/div><div class="add">\+b<\/div><\/div>/, "edit arguments render as a real diff, not escaped JSON");
+	const readExtra = view("read", { path: "src/a.ts", offset: 10, limit: 20, encoding: "utf8" });
+	assert.match(readExtra, /offset 10/);
+	assert.match(readExtra, /<dt>encoding<\/dt><dd><span class="tool-kv-str">utf8<\/span><\/dd>/, "read preserves extra JSON keys beyond offset/limit");
+	const orphan = renderToStaticMarkup(createElement(ToolCall as never, { name: "bash", args: null, result: { text: "ok", isError: false } }));
+	assert.doesNotMatch(orphan, />Args<\/button>/, "an orphan tool result with no args renders no phantom Args pill");
+	const withPills = renderToStaticMarkup(createElement(ToolCall as never, { name: "bash", args: toolArgsPreview("bash", { command: "ls" }), result: { text: "ok", isError: false }, defaultOpen: true }));
+	assert.doesNotMatch(withPills, /<button[^>]*>(?:(?!<\/button>)[\s\S])*<button/, "no button is nested inside another button");
+	assert.doesNotMatch(withPills, /<summary[^>]*>[\s\S]*?<button[\s\S]*?<\/summary>/, "no button is nested inside summary");
+});
+
+test("entry cache: bounds entries by count and clears cleanly per thread", () => {
+	const { putCachedEntry, getCachedEntry, clearThreadEntryCache, entryCacheStats, MAX_CACHED_ENTRIES } = entryBodyMod;
+	clearThreadEntryCache("h1", "t1");
+	for (let i = 0; i < MAX_CACHED_ENTRIES + 5; i++) {
+		putCachedEntry("h1", "t1", `e-${i}`, { id: `e-${i}`, kind: "tool-result", callId: `c-${i}`, name: "bash", isError: false, text: "ok", truncated: false });
+	}
+	assert.equal(getCachedEntry("h1", "t1", "e-0"), undefined, "oldest entries evict past MAX_CACHED_ENTRIES");
+	assert.equal(getCachedEntry("h1", "t1", `e-${MAX_CACHED_ENTRIES + 4}`)?.id, `e-${MAX_CACHED_ENTRIES + 4}`);
+	assert.ok(entryCacheStats().entries <= MAX_CACHED_ENTRIES);
+	clearThreadEntryCache("h1", "t1");
+	assert.equal(getCachedEntry("h1", "t1", `e-${MAX_CACHED_ENTRIES + 4}`), undefined);
 });
 
 test("tool state: a working Pi Session with an open tail call reports running tools, never after the call ends", async (t) => {
