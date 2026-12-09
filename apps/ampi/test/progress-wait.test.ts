@@ -1,7 +1,7 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { waitForPhase, waitForProgress } from "./resize-edges-fixture.ts";
+import { hugeFeedReady, waitForPhase, waitForProgress } from "./resize-edges-fixture.ts";
 
 test("readiness accepts progress beyond one total-time budget", async () => {
 	let now = 0, count = 0;
@@ -30,4 +30,16 @@ test("a later readiness phase gets its own budget after progress extends startup
 	assert.equal(now, 60_000);
 	assert.equal(transcriptPolls, 1, "the transcript phase must poll after feed progress passes 50 seconds");
 	assert.equal(transcript.ready, true);
+});
+
+test("huge readiness waits for every fixture Session, not the stress count", () => {
+	// Observed on a 96-stress hub: the feed listed 97 of its 112 Sessions with `indexing` clear, and the 1,200-entry
+	// content Session arrived last. Each late row sorted in above sidebar row 90 and moved it.
+	const expected = [...Array.from({ length: 96 }, (_, n) => `pi:stress-${n}`), ...Array.from({ length: 15 }, (_, n) => `pi:sess-base-${n}`), "pi:sess-content-huge"];
+	const feed = (ids: readonly string[], indexing?: true) => ({ threads: Object.fromEntries(ids.map((id) => [id, {}])), ...(indexing ? { indexing } : {}) });
+	assert.equal(hugeFeedReady(feed(expected.slice(0, 97)), expected), false, "97 of 112 Sessions is not the fixture");
+	assert.equal(hugeFeedReady(feed(expected.slice(0, -1)), expected), false, "the content Session is still missing");
+	assert.equal(hugeFeedReady(feed(expected, true), expected), false, "the working set has not initialized");
+	assert.equal(hugeFeedReady(feed([...expected, "pi:sess-late"]), expected), true, "a Session written after startup is not required");
+	assert.equal(hugeFeedReady(feed(expected), expected), true);
 });

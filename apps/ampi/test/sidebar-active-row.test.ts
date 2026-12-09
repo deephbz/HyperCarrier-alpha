@@ -74,11 +74,13 @@ for (const [engine, type, path] of ENGINES) {
 		const other = page.locator('.side-scroll [data-group]:not([data-group="unplaced"]) > button.group-row').first();
 		await other.click();
 		assert.equal(await other.getAttribute("aria-expanded"), "false");
-		const target = await page.locator('.side-scroll [data-group="unplaced"] .row[data-thread] a.title').nth(SIDEBAR_TARGET_ROW).getAttribute("href");
+		const targetRow = page.locator('.side-scroll [data-group="unplaced"] .row[data-thread]').nth(SIDEBAR_TARGET_ROW);
+		const [target, before] = [await targetRow.locator("a.title").getAttribute("href"), await targetRow.getAttribute("data-thread")];
 		await page.goto(new URL(target!, page.url()).href);
-		await waitForActiveRow(page);
+		await page.waitForFunction((id) => document.querySelector<HTMLElement>(".side-scroll .row.active[data-thread]")?.dataset.thread === id, before);
 		const unrelated = other;
-		const before = await page.locator('.side-scroll .row.active[data-thread]').getAttribute("data-thread");
+		// The next row is found by position, so the list must not move: the hub fixture is complete before the page opens.
+		assert.equal(await page.locator('.side-scroll [data-group="unplaced"] .row[data-thread]').evaluateAll((rows) => rows.findIndex((row) => row.classList.contains("active"))), SIDEBAR_TARGET_ROW, "the target keeps its row: no Session arrived above it");
 		// Put the current row at the bottom edge so the next row begins outside the view.
 		await page.locator(".side-scroll").evaluate((list) => { const row = list.querySelector<HTMLElement>(".row.active[data-thread]")!; const a = row.getBoundingClientRect(), b = list.getBoundingClientRect(); list.scrollTop += a.bottom - b.bottom; });
 		const nextRow = page.locator('.side-scroll [data-group="unplaced"] .row[data-thread]').nth(SIDEBAR_TARGET_ROW + 1);

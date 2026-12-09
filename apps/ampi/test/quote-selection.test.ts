@@ -10,7 +10,7 @@ import { build } from "vite";
 import react from "@vitejs/plugin-react";
 // @ts-ignore: shared browser discovery is plain ESM.
 import { findChrome } from "../scripts/perf/browser.mjs";
-import { engineSkip } from "./engines.ts";
+import { chromiumCase, engineSkip } from "./engines.ts";
 import { catchAllRoute } from "./catch-all-route.ts";
 import { track } from "@earendil-works/chord/delta";
 import type { SlashCommands } from "../src/shared/protocol.ts";
@@ -25,7 +25,7 @@ declare global {
 
 // Real ThreadView, Composer, selection API and stylesheet; the hub sends synthetic snapshots.
 
-test("Phone idle Send has a contrasting label chip without clipping in light and dark", async t => {
+test("Phone idle Send has a contrasting label chip without clipping in light and dark", chromiumCase, async t => {
  const {page}=await open(t,"pi-local","chromium",true);
  await page.setViewportSize({width:375,height:700});
  await page.getByRole("textbox",{name:"Message the agent",exact:true}).fill("A phone draft");
@@ -154,7 +154,7 @@ async function open(t: TestContext, kind: string, engine: "chromium" | "webkit" 
 }
 
 
-for (const kind of ["pi-local", "local"]) test(`Quote (${kind}): select, annotate, append, cancel, and reject cross-entry selection`, async (t) => {
+for (const kind of ["pi-local", "local"]) test(`Quote (${kind}): select, annotate, append, cancel, and reject cross-entry selection`, chromiumCase, async (t) => {
  const {page} = await open(t,kind);
  const select = async (cross=false) => page.evaluate(cross=>{
   const start=document.querySelector('[data-entry="e0"] .md p')!;
@@ -188,7 +188,7 @@ for (const kind of ["pi-local", "local"]) test(`Quote (${kind}): select, annotat
  assert.ok((await draft.inputValue()).endsWith('q'));
 });
 
-test("a deferred quote focus does not replace focus placed after the quote action", async (t) => {
+test("a deferred quote focus does not replace focus placed after the quote action", chromiumCase, async (t) => {
  const {page} = await open(t,"pi-local");
  const select = () => page.evaluate(() => {
   const body=document.querySelector('[data-entry="e0"] .md p')!;
@@ -223,7 +223,7 @@ test("a deferred quote focus does not replace focus placed after the quote actio
  }
 });
 
-test("Quote follows a visible selection while scrolling and hides out of view", async t => {
+test("Quote follows a visible selection while scrolling and hides out of view", chromiumCase, async t => {
  const {page} = await open(t,"local");
  await page.evaluate(() => {
   const root=document.querySelector<HTMLElement>('[data-region="transcript"]')!;
@@ -250,7 +250,7 @@ test("Quote follows a visible selection while scrolling and hides out of view", 
  await pill.waitFor({state:'detached'});
 });
 
-test("Quote is unavailable for Pi pane fallback without a control socket", async t => {
+test("Quote is unavailable for Pi pane fallback without a control socket", chromiumCase, async t => {
  const {page} = await open(t,"pi-local");
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('test-state',{detail:{control:undefined}})));
  await page.evaluate(()=>{
@@ -377,7 +377,7 @@ for (const engine of ["chromium", "webkit"] as const) test(`Quote note follows i
  assert.equal(await draft.inputValue(),`> ${words(40)} anchor end.\n\nTyped note\n\n`);
 });
 
-test("Quote Escape leaves Composer Escape ownership intact", async t => {
+test("Quote Escape leaves Composer Escape ownership intact", chromiumCase, async t => {
  const {page} = await open(t,"local");
  const draft = page.getByRole('textbox',{name:'Message the agent'});
  await draft.fill('/ren');
@@ -400,7 +400,7 @@ for (const engine of ["chromium", "webkit"] as const) test(`Quote offers a tripl
  assert.equal(await page.locator('[data-region="composer"] textarea').inputValue(),'> First selected paragraph.\n\n', `selection ends ${ends.join(" → ")}`);
 });
 
-test("Quote includes body text but excludes selected entry chrome", async t => {
+test("Quote includes body text but excludes selected entry chrome", chromiumCase, async t => {
  const {page} = await open(t,"local");
  await page.evaluate(() => {
   const range = document.createRange();range.selectNodeContents(document.querySelector('[data-entry="user"]')!);
@@ -472,7 +472,7 @@ for (const engine of ["chromium", "webkit"] as const) test(`Quote draft survives
  assert.equal(await note.count(),0,'Enter ends the pending quote');
 });
 
-test('Quote pick survives a collapsed DOM selection until the owner selects different text', async t => {
+test('Quote pick survives a collapsed DOM selection until the owner selects different text', chromiumCase, async t => {
  const {page,update} = await open(t,'pi-local');
  await page.evaluate(()=>{
   const range=document.createRange();range.selectNodeContents(document.querySelector('[data-entry="e0"] .md p')!);
@@ -500,7 +500,7 @@ test('Quote pick survives a collapsed DOM selection until the owner selects diff
  assert.equal(await draft.inputValue(),'> First selected paragraph.\n\n> Second selected paragraph.\n\n','a new selection replaces the last pick');
 });
 
-for (const action of ['Cancel','Escape']) test(`Quote ${action} ends saved note custody`, async t => {
+for (const action of ['Cancel','Escape']) test(`Quote ${action} ends saved note custody`, chromiumCase, async t => {
  const {page} = await open(t,'pi-local');
  await beginQuote(page);
  const note=page.getByRole('textbox',{name:'Quote note (optional)'});
@@ -792,7 +792,7 @@ for(const engine of ['chromium','webkit'] as const) for(const phone of [false,tr
  }
 });
 
-test('Model metadata refreshes on model, run start, HUD open and UI thinking, never tool deltas',async t=>{
+test('Model metadata refreshes on model, run start, HUD open and UI thinking, never tool deltas',chromiumCase, async t=>{
  const {page,commands,update}=await open(t,'pi-local');
  const model=page.getByRole('button',{name:'Model details',exact:true});
  const label=async(value:string)=>page.waitForFunction(value=>document.querySelector('.model-hud-trigger')?.textContent===value,value);

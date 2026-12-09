@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ENGINES, open } from "./resize-edges-fixture.ts";
 import { KEYMAP } from "../web/src/keymap.ts";
-import { engineSkip } from "./engines.ts";
+import { chromiumCase, engineSkip } from "./engines.ts";
 
 for (const [engine, type, path] of ENGINES) {
   test(`Rarebit keyboard jump ${engine}: prompt steps choose the target and focus its panel message`, { skip: engineSkip(engine) }, async (t) => {
@@ -27,7 +27,7 @@ for (const [engine, type, path] of ENGINES) {
   });
 }
 
-test("Rarebit late reveal does not steal newer Composer focus", async (t) => {
+test("Rarebit late reveal does not steal newer Composer focus", chromiumCase, async (t) => {
   const [engine, type, path] = ENGINES[0]!;
   const page = await open(t, engine, type, path(), { route: "#/h/devbox/t/pi%3Asess-asks?e=asks-u40" });
   const queued: (() => void)[] = [];
@@ -61,7 +61,7 @@ test("Rarebit late reveal does not steal newer Composer focus", async (t) => {
 
 // `r` before the transcript renders (a late history reply, as on a loaded runner): no rendered entry gives the place,
 // so the jump takes the place the transcript is about to show, and Rarebit does not open without a target.
-test("Rarebit jump before the transcript renders targets the place it will show", async (t) => {
+test("Rarebit jump before the transcript renders targets the place it will show", chromiumCase, async (t) => {
   const [engine, type, path] = ENGINES[0]!;
   const page = await open(t, engine, type, path(), { route: "#/h/devbox/t/pi%3Asess-asks?e=asks-u40" });
   const held: (() => void)[] = [];

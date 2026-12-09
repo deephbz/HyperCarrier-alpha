@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fixture } from "./composer-fixture.ts";
 import { hydrate } from "../src/plugins.ts";
-import { engineSkip } from "./engines.ts";
+import { chromiumCase, engineSkip } from "./engines.ts";
 
 // A decodable 1x1 PNG: the Composer attaches only an image the browser can decode (Composer.tsx decodeImage).
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==";
 
-test("Composer Enter routes durable audit and other built-ins through typed commands, never agent prose", async (t) => {
+test("Composer Enter routes durable audit and other built-ins through typed commands, never agent prose", chromiumCase, async (t) => {
 	const { home, wire, threadId, page, input, enter, sent, received, errors, origin } = await fixture(t);
 	await enter("/export-system-prompt");
 	await page.getByRole("alert").filter({ hasText: "No system prompt recorded yet for this thread." }).waitFor()
@@ -85,7 +85,7 @@ test("durable Composer removes +Image and sends pasted images", async (t) => {
 	});
 });
 
-test("durable plugin commands open Rarebit and ask before stopping a running turn", async (t) => {
+test("durable plugin commands open Rarebit and ask before stopping a running turn", chromiumCase, async (t) => {
 	const f = await fixture(t, 200, false, false, undefined, { plugins: await hydrate() });
 	await f.enter("/rarebit view");
 	await f.page.getByRole("status").filter({ hasText: "Opened the Rarebit panel" }).waitFor();
@@ -111,7 +111,7 @@ test("durable plugin commands open Rarebit and ask before stopping a running tur
 	assert.deepEqual(f.errors, []);
 });
 
-test("command bodies stay with their thread; late panel hints cannot navigate another thread", async (t) => {
+test("command bodies stay with their thread; late panel hints cannot navigate another thread", chromiumCase, async (t) => {
 	let held: (() => void) | undefined;
 	let hold = false;
 	const f = await fixture(t, 100_000, false, false, (client) => {
@@ -174,7 +174,7 @@ test("command bodies stay with their thread; late panel hints cannot navigate an
 
 for (const pi of [false, true]) test(pi
 	? "Pi-mode Composer keeps its web draft and existing returned-input notice"
-	: "Composer Esc restores returned durable queue texts before the draft, once, without sending them", async (t) => {
+	: "Composer Esc restores returned durable queue texts before the draft, once, without sending them", chromiumCase, async (t) => {
 	const { wire, threadId, page, input, enter, sent, received, reply, submit, errors } = await fixture(t, 200, pi, true);
 	const observedThread = wire.sub("devbox", { kind: "thread", threadId });
 	await enter("//sim long 20");
