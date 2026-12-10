@@ -10,7 +10,12 @@ type Pick = Anchor & { text: string; range?: Range; entry: string; fragment: str
 
 const BODIES = '[data-quote-body], .md, .thinking .body, .tool-body pre, .tool-body .diff';
 
-function selected(root: HTMLElement): Pick | undefined {
+/**
+ * The quotable selection now, and whether its end is in view. A selection whose end is out of view is still a pick, so
+ * `follow` shows its pill when a scroll, resize or settling layout brings the end into view; its anchor is held inside
+ * the transcript until then.
+ */
+function selected(root: HTMLElement): { pick: Pick; shown: boolean } | undefined {
  const selection = window.getSelection();
  if (!selection || selection.isCollapsed || selection.rangeCount !== 1 || !selection.toString().trim()) return;
  let range = selection.getRangeAt(0);
@@ -45,8 +50,9 @@ function selected(root: HTMLElement): Pick | undefined {
    const text = copy.innerText;copy.remove();return text;
   }).filter(text => text.trim()).map(text => text.replace(/^(?:[ \t]*\n)+|\s+$/g,'')).join('\n\n');
  if (!text.trim()) return;
- const position = placement(root, range);
- return position && {text,range:range.cloneRange(),entry:start.getAttribute('data-entry') ?? '',fragment:start.getAttribute('data-fragment') ?? '',...position};
+ const position = placement(root, range), last = [...range.getClientRects()].at(-1);
+ const anchor = position ?? held(root, last ? {right:last.right,bottom:last.bottom} : {right:0,bottom:0});
+ return {pick:{text,range:range.cloneRange(),entry:start.getAttribute('data-entry') ?? '',fragment:start.getAttribute('data-fragment') ?? '',...anchor},shown:!!position};
 }
 
 function placement(root: HTMLElement, range: Range): Anchor | undefined {
@@ -121,7 +127,7 @@ export function QuoteSelection({onQuote,transcript,draftKey,enabled}: {onQuote:(
    if (editing || !enabled) return;
    const next = selected(root);
    // DOM replacement can collapse the browser selection. It does not revoke the last pick.
-   if (next) {setPick(next);setVisible(true);}
+   if (next) {setPick(next.pick);setVisible(next.shown);}
    else if (!window.getSelection()?.isCollapsed && window.getSelection()?.rangeCount) setPick(undefined);
   };
   const key = (event: KeyboardEvent) => {
@@ -130,7 +136,9 @@ export function QuoteSelection({onQuote,transcript,draftKey,enabled}: {onQuote:(
    if (event.key === "Escape" && current.current && ownsEscape) {event.preventDefault();event.stopPropagation();cancel();return;}
    if (editing || !enabled || event.key !== "q" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !(event.target instanceof Node) || !root.contains(event.target)) return;
    if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable=true]")) return;
-   const next = selected(root) ?? (window.getSelection()?.isCollapsed ? current.current : undefined);
+   // q quotes only a selection whose end is in view, where its note opens.
+   const now = selected(root);
+   const next = now ? (now.shown ? now.pick : undefined) : window.getSelection()?.isCollapsed ? current.current : undefined;
    if (!next) return;
    event.preventDefault();event.stopPropagation();open(next);
   };

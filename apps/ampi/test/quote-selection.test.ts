@@ -250,6 +250,32 @@ test("Quote follows a visible selection while scrolling and hides out of view", 
  await pill.waitFor({state:'detached'});
 });
 
+// A selection whose end is out of view when it is made is still a quotable selection: the pill appears when a scroll,
+// resize or settling layout brings the end into view. A phone viewport change can settle one layout pass after the
+// selection (the WebKit flake of "Phone pinned quote": the top bar shrank and scrolled e0 into view a frame later).
+for (const engine of ["chromium", "webkit"] as const) test(`Quote pill appears when a selection made out of view scrolls into view (${engine})`, { skip: engineSkip(engine) }, async t => {
+ const {page} = await open(t,"pi-local",engine);
+ await page.evaluate(() => {
+  const root=document.querySelector<HTMLElement>('[data-region="transcript"]')!;
+  root.style.height='180px';root.style.flex='none';
+  document.querySelector<HTMLElement>('[data-entry="e0"]')!.style.marginTop='80px';
+  const filler=document.createElement('div');filler.style.height='1000px';root.append(filler);
+ });
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ await page.evaluate(()=>{document.querySelector<HTMLElement>('[data-region="transcript"]')!.scrollTop=500;});
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ await page.evaluate(()=>{
+  const range=document.createRange();range.selectNodeContents(document.querySelector('[data-entry="e0"] .md p')!);
+  const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);
+ });
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ const pill=page.getByRole('button',{name:'Quote q'});
+ assert.equal(await pill.count(),0,'no pill while the selection end is out of view');
+ await page.evaluate(()=>{document.querySelector<HTMLElement>('[data-region="transcript"]')!.scrollTop=0;});
+ await pill.click();
+ await page.getByRole('textbox',{name:'Quote note (optional)'}).waitFor();
+});
+
 test("Quote is unavailable for Pi pane fallback without a control socket", chromiumCase, async t => {
  const {page} = await open(t,"pi-local");
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('test-state',{detail:{control:undefined}})));
