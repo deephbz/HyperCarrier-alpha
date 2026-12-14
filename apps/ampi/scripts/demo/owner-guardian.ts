@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { controlRequest } from "../../src/arc/service/connection.ts";
-import { ownerAlive, processIdentity } from "../process-owner.cjs";
+import { ownerAlive, ownerGone, processIdentity } from "../process-owner.cjs";
 
 const [hubIdentity, parentIdentity, runnerIdentity, agentDir] = process.argv.slice(2);
 const pid = JSON.parse(hubIdentity).pid;
@@ -19,7 +19,8 @@ process.stdin.on("data", chunk => {
  }
 });
 process.stdin.on("end", () => { pipeEnded = true; }).resume();
-const ownerExists = () => ownerAlive(parentIdentity) && (!runnerIdentity || ownerAlive(runnerIdentity));
+// The lifetime ends only on a proven death. A ps call that cannot answer under load proves nothing (process-owner.cjs).
+const ownerExists = () => !ownerGone(parentIdentity) && (!runnerIdentity || !ownerGone(runnerIdentity));
 const residents = new Map<number, string>();
 const lockPath = join(store, "service.lock");
 function lockHolders(pid?: number): number[] {
@@ -62,7 +63,7 @@ function sourceMembers() {
 }
 process.stdout.write("ready\n");
 // A 1 s cadence bounds owner detection without polling a whole environment table.
-while (!pipeEnded && ownerAlive(hubIdentity) && ownerExists()) {
+while (!pipeEnded && !ownerGone(hubIdentity) && ownerExists()) {
  await rememberResident();
  await delay(1000);
 }

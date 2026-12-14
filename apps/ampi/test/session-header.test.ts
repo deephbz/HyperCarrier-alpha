@@ -44,6 +44,8 @@ async function pinnedPanelProof(page: Page, label: string, screenshot: string) {
 	await settle(page);
 	const result = await page.evaluate(() => {
 		const body = document.querySelector<HTMLElement>(".panel-body")!;
+		// The panel can grow after the first scroll (Arc content arrives late under load). Scroll and measure in one task, so the proof reads the true scroll end.
+		body.scrollTop = body.scrollHeight;
 		const status = document.querySelector<HTMLElement>(".arc-status")!;
 		const build = status.querySelector<HTMLElement>(".arc-actions > button")!;
 		const meta = status.querySelector<HTMLElement>(".arc-status-meta")!;
