@@ -295,7 +295,9 @@ html[data-input="keyboard"] .resize-edge:focus::after { left: 2px; width: 4px; b
 	:root { --side-overlay: 1; }
 	/* A drawer opens over the page and changes nothing under it: the header keeps ☰'s reserve while a drawer is open. */
 	.main-slot > .main > :first-child { padding-left: var(--reveal-reserve); }
-	.app { grid-template-columns: 0px minmax(0, 1fr) 0px; }
+	/* CSS alone gives the phone one main column. App marks the drawer state only after the media query's change event,
+	   so the desktop panel grid must not apply in between: it would leave the main pane 0 px wide for those frames. */
+	.app, .app.has-panel:not(.panel-overlay) { grid-template-columns: 0px minmax(0, 1fr) 0px; }
 	/* One drawer layer for both sides and the drag sheet: each covers the full height, above the main pane. The main pane
 	   is its own stacking context, so no z-index inside it (the Session header, the sticky prompt header) rises above a
 	   drawer. The selectors outrank the narrow-window rules below, which keep a desktop's overlay panel over the
