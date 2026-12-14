@@ -16,7 +16,7 @@ import type { TimelineValue } from "../src/shared/timeline.ts";
 import { engineSkip } from "./engines.ts";
 import { waitForDemoArc } from "../scripts/demo/cos.ts";
 import { maintainHost } from "../src/arc/service/client.ts";
-import { ownerAlive } from "../scripts/process-owner.cjs";
+import { ownerGone } from "../scripts/process-owner.cjs";
 import type { DemoDataMode } from "../scripts/demo/data/modes.ts";
 
 // The owner's resize incident (ui-resize-edges): the real App and stylesheet, built in memory from web/src, on the
@@ -60,7 +60,8 @@ process.once("exit", () => {
 export async function waitForDemoGuardian(guardian: string, timeoutMs = 15_000): Promise<void> {
 	assert.ok(guardian, "the owner-bound demo recorded its guardian generation");
 	const deadline = Date.now() + timeoutMs;
-	while (ownerAlive(guardian)) {
+	// Only a proven end releases the sandbox: a ps call past its bound under load proves nothing.
+	while (!ownerGone(guardian)) {
 		assert.ok(Date.now() < deadline, `demo guardian ${guardian} did not end within ${timeoutMs} ms after fixture stop`);
 		await new Promise(resolve => setTimeout(resolve, 50));
 	}
@@ -331,7 +332,11 @@ export async function open(t: TestContext, engine: string, type: BrowserType, pa
 		localStorage.setItem("ampi.panel", "arc");
 		if (display) localStorage.setItem("ampi.display", JSON.stringify(display));
 	}, { display, suppressResize, recordResize, recordSearch });
-	await page.goto(`${hub.origin}/?k=${hub.key}${route}`);
+	// WebKit reports an aborted document as "Blocked by Web Inspector"; the hub's own error says why, and the after hook
+	// that checks `fetchFailures` never prints once the test has failed.
+	await page.goto(`${hub.origin}/?k=${hub.key}${route}`).catch((error: Error) => {
+		throw fetchFailures.length ? new Error(`${error.message.split("\n")[0]}; the hub fetch failed: ${fetchFailures.join("; ")}`, { cause: error }) : error;
+	});
 	if (route.includes("?p=")) await page.locator(".panel-edge").waitFor();
 	if (waitForEntry) {
 		if (route.includes("#/h/")) await page.locator(".transcript [data-entry]").first().waitFor({ state: "attached" });

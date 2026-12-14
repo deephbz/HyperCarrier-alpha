@@ -68,6 +68,83 @@ test("demo owner: process generations survive a caller locale change", () => {
 	}
 });
 
+/**
+ * A `ps` stand-in for processIdentity's query (`-p PID -o stat=,lstart=`): the first such call after `armed` exists
+ * consumes it and answers only after `delayS`, past the observation's 1 s bound, as a loaded machine does. `always`
+ * makes every such call slow. Every other query runs the real ps at once.
+ */
+function slowPs(bin: string, armed: string, { delayS = 2, always = false } = {}) {
+	mkdirSync(bin, { recursive: true });
+	const real = execFileSync("/bin/sh", ["-c", "command -v ps"], { encoding: "utf8" }).trim();
+	const slow = always ? `sleep ${delayS}` : `if rm ${JSON.stringify(armed)} 2>/dev/null; then sleep ${delayS}; fi`;
+	writeFileSync(join(bin, "ps"), `#!/bin/sh\ncase "$*" in *"stat=,lstart="*) ${slow};; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+	return `${bin}:${process.env.PATH}`;
+}
+
+// The hosted WebKit drawer-swipe incident (v0.1.23): under load one ps call outran its bound, the guardian read that as
+// its owner's death and stopped a live hub; every later page fetch of that test file failed.
+test("demo owner: an observation that cannot answer is not a death; only ps proves one", () => {
+	const child = spawnSync(process.execPath, ["-e", ""]);
+	assert.equal(child.status, 0);
+	const identity = processIdentity(process.pid);
+	assert.ok(identity);
+	const ended = JSON.stringify({ pid: child.pid, started: "Thu Jan  1 00:00:00 1970" });
+	const probe = (path: string, expression: string) => {
+		const result = spawnSync(process.execPath, ["-e", `
+			const { ownerAlive, ownerGone, processIdentity } = require(process.argv[1]);
+			const [identity, ended] = process.argv.slice(2);
+			console.log(JSON.stringify(${expression}));
+		`, join(import.meta.dirname, "../scripts/process-owner.cjs"), identity, ended], { encoding: "utf8", env: { ...process.env, PATH: path } });
+		assert.equal(result.status, 0, result.stderr);
+		return JSON.parse(result.stdout);
+	};
+	const verdicts = "{ alive: ownerAlive(identity), gone: ownerGone(identity), endedGone: ownerGone(ended), missing: ownerGone('') }";
+	assert.deepEqual(probe(process.env.PATH!, verdicts), { alive: true, gone: false, endedGone: true, missing: true }, "a ps answer proves life or death");
+	assert.deepEqual(probe(slowPs(join(dir, "slow-bin"), join(dir, "unused"), { always: true }), verdicts), { alive: false, gone: false, endedGone: false, missing: true }, "a ps past its bound proves neither: never signal it, never treat it as gone");
+	// pi-demo captures its owner's generation once at startup; a slow first answer must not leave it with no owner.
+	const armed = join(dir, "capture-armed");
+	const path = slowPs(join(dir, "capture-bin"), armed);
+	writeFileSync(armed, "");
+	assert.equal(probe(path, "processIdentity(process.ppid) === identity"), true, "a capture asks again after a call that cannot answer");
+	assert.equal(existsSync(armed), false, "the capture's first call was the slow one");
+});
+
+test("demo owner: a live owner's demo hub outlives one ps call past its bound", async (t) => {
+	const run = mkdtempSync(join(tmpdir(), "ampi-owner-slow-ps-"));
+	const demo = join(run, "demo"), home = join(run, "home"), log = join(run, "hub.log"), armed = join(run, "armed");
+	mkdirSync(home);
+	const env = { PATH: refusingPath(join(run, "refuse"), slowPs(join(run, "bin"), armed)), HOME: home, PI_CODING_AGENT_DIR: join(demo, "agent"), DEMO_DIR: demo, DEMO_WEB: "external", DEMO_SEED_ARCS: "0", PORT: "0", AMPI_PREFLIGHT_DONE: "1", DEMO_LIFETIME: "owner", DEMO_OWNER_FD: "3" };
+	const app = join(import.meta.dirname, "..");
+	const out = openSync(log, "a");
+	// As resize-edges-fixture.ts launches it: a private group, and this process as the owner on fd 3.
+	const child = spawn(process.execPath, ["scripts/pi-demo.ts", "--fixture", "one"], { cwd: app, detached: true, env, stdio: ["ignore", out, out, "pipe"] });
+	const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+	t.after(async () => {
+		(child.stdio[3] as import("node:net").Socket).destroy();
+		const timer = setTimeout(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch {} }, 15_000);
+		await exited;
+		clearTimeout(timer);
+		const guardian = existsSync(join(demo, ".demo-guardian")) ? readFileSync(join(demo, ".demo-guardian"), "utf8") : "";
+		for (let i = 0; i < 300 && ownerAlive(guardian); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+		rmSync(run, { recursive: true, force: true });
+	});
+	let origin = "";
+	for (let i = 0; i < 600 && !origin; i++) {
+		const match = readFileSync(log, "utf8").match(/demo hub: (http:\/\/127\.0\.0\.1:\d+)\//);
+		if (match) origin = match[1]!;
+		else if (child.exitCode !== null) break;
+		else await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+	assert.ok(origin, `the demo hub starts; log: ${readFileSync(log, "utf8").slice(-600)}`);
+	// The guardian observes its owners once a second. Arm one slow observation and give it two more cycles to act.
+	writeFileSync(armed, "");
+	for (let i = 0; i < 100 && existsSync(armed); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.equal(existsSync(armed), false, "a guardian observation took the slow ps call");
+	await new Promise((resolve) => setTimeout(resolve, 4500));
+	await assert.doesNotReject(fetch(`${origin}/`, { headers: { connection: "close" } }), "the hub still answers HTTP");
+	assert.equal(child.exitCode, null, `the owner lives, so the hub runs; log: ${readFileSync(log, "utf8").slice(-600)}`);
+});
+
 // A killed runner cannot execute its signal handlers or the test's after hooks.
 // Exercise the real disposable hub and resident, with no provider environment or owner HOME.
 for (const owner of ["driver", "runner", "blocked-hub", "unresponsive-resident", "before-readiness", "file-timeout", "manual", "normal", "failure-close", "guardian-timeout", "non-detached"] as const) test(owner === "manual" ? "demo owner: manual stays persistent and is never stopped" : `demo owner: ${owner} has a bounded disposable lifetime`, async t => {

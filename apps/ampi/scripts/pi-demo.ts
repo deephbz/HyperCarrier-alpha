@@ -11,7 +11,7 @@
 
 import "./stdio-sync.cjs";
 import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { ownerAlive, processIdentity } from "./process-owner.cjs";
+import { ownerAlive, ownerGone, processIdentity } from "./process-owner.cjs";
 import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -238,7 +238,7 @@ function quit() {
 }
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, quit);
 if (!manualLifetime) {
- const alive = () => ownerAlive(ownerIdentity) && (!runnerIdentity || ownerAlive(runnerIdentity));
+ const alive = () => !ownerGone(ownerIdentity) && (!runnerIdentity || !ownerGone(runnerIdentity));
  // Direct fixture launchers supply a pipe. Ad-hoc drivers use generation-checked parent polling.
  if (process.env.DEMO_OWNER_FD === "3") {
   const owner = createReadStream("", { fd: 3, autoClose: false });
