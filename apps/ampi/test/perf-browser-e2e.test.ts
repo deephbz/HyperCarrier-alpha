@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { TOKEN, assistant, iso, line, setup, user } from "./pi-host-fixtures.ts";
-// @ts-expect-error: a plain ESM script without types
 import { findChrome, runScenario } from "../scripts/perf/browser.mjs";
 
 // The browser driver end to end: headless Chrome against a real hub. Exhaustive lane only (about 15 s).
@@ -34,9 +33,9 @@ test("perf browser: the switch scenario on a real hub records first data, timed 
 		assert.ok(m.ts > start && m.ts < end, `${m.name} is on the runner clock`);
 		if (m.dur !== undefined) assert.ok(m.dur > 0 && m.dur < 15_000_000);
 	}
-	const at = (name: string) => result.marks.find((m: any) => m.name === name).ts;
+	const at = (name: string) => result.marks.find((m: any) => m.name === name)!.ts;
 	assert.ok(at("navigate") < at("first-paint") && at("first-paint") <= at("first-data") + 50_000 && at("first-data") < at("scenario-end"));
-	assert.ok(at("scenario-end") - revisit.at(-1).ts >= 1_000_000, "a 1 s idle ends the scenario");
+	assert.ok(at("scenario-end") - revisit.at(-1)!.ts >= 1_000_000, "a 1 s idle ends the scenario");
 
 	const raw = readFileSync(join(runDir, "trace-browser.json"), "utf8");
 	assert.ok(!raw.includes(TOKEN), "no access key in the trace");

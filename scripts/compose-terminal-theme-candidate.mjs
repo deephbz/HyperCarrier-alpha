@@ -10,11 +10,8 @@ import { verifyComposition } from "./verify-colorstack-composition.mjs";
 import { RAREBIT_SUMMARY_PRESENTATION } from "../packages/hc-rarebit/src/rarebit-visual-language.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const BINDING = "config/colorstack-rarebit-herdr-binding.json";
-const BINDING_SCHEMA = "config/schemas/colorstack-rarebit-herdr-binding.schema.json";
 const RECEIPT_SCHEMA = "config/schemas/terminal-theme-composition-receipt.schema.json";
 const TEMPLATE_DEFAULTS = Object.freeze({
-  herdr: Object.freeze(["release/public/overlay/config/herdr.example.toml", "config/herdr.example.toml"]),
   ghostty: Object.freeze(["release/public/overlay/config/ghostty.example.config", "config/ghostty.example.config"]),
 });
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -30,7 +27,12 @@ function template(root, target, explicit) {
   if (matches.length !== 1) fail("template", `${target} behavior template defaults are ${matches.length === 0 ? "missing" : "ambiguous"}`);
   return matches[0];
 }
-export function resolveTemplates(root, { herdrTemplatePath, ghosttyTemplatePath } = {}) { return { herdr: template(root, "herdr", herdrTemplatePath), ghostty: template(root, "ghostty", ghosttyTemplatePath) }; }
+export function resolveTemplates(root, { herdrTemplatePath, ghosttyTemplatePath } = {}) {
+  return {
+    ...(herdrTemplatePath === undefined ? {} : { herdr: template(root, "herdr", herdrTemplatePath) }),
+    ghostty: template(root, "ghostty", ghosttyTemplatePath),
+  };
+}
 function freshOutput(root, output) {
   if (!output) fail("output-root", "--output-root is required");
   const requested = path.resolve(root, output), requestedStat = lstat(requested);
@@ -43,7 +45,8 @@ function freshOutput(root, output) {
   if (candidate === source || candidate.startsWith(`${source}${path.sep}`)) fail("output-root", "output root may not be inside the HyperCarrier source checkout");
   return candidate;
 }
-function binding(root, bindingPath = BINDING) {
+function binding(root, bindingPath) {
+  const BINDING_SCHEMA = "config/schemas/colorstack-rarebit-herdr-binding.schema.json";
   const file = path.resolve(root, bindingPath), schema = path.join(root, BINDING_SCHEMA);
   if (!normal(file) || !normal(schema)) fail("binding", "missing closed Colorstack Rarebit binding or schema");
   const value = json(file, "binding"), shape = json(schema, "binding-schema");
@@ -81,27 +84,30 @@ export function injectRarebitTokens(template, tokenColors) {
   return rendered;
 }
 function receipt(root, candidate, verified, bound, generated, templates, validators) {
-  const candidatePaths = { herdr: "config/herdr/config.toml", ghostty: "config/ghostty/config", ghosttyTheme: "config/ghostty/themes/colorstack", colorstack: "colorstack" };
+  const candidatePaths = { ...(templates.herdr ? { herdr: "config/herdr/config.toml" } : {}), ghostty: "config/ghostty/config", ghosttyTheme: "config/ghostty/themes/colorstack", colorstack: "colorstack" };
   const outputDigests = Object.fromEntries(Object.entries(generated.manifest.outputs).map(([key, item]) => [key, item.sha256]));
   const candidateDigests = Object.fromEntries(Object.entries(candidatePaths).filter(([key]) => key !== "colorstack").map(([key, relative]) => [key, sha256(readFileSync(path.join(candidate, relative)))]));
-  return { schemaVersion: 1, component: "hc-terminal-theme-composition", source: { hypercarrier: { commit: git(root, ["rev-parse", "HEAD"]), tree: git(root, ["rev-parse", "HEAD^{tree}"]) }, colorstack: verified.record.source }, selectionSha256: sha256(readFileSync(path.join(root, "config/colorstack-selection.json"))), bindingSha256: sha256(readFileSync(bound.file)), templates: Object.fromEntries(Object.entries(templates).map(([key, file]) => [key, { path: path.relative(root, file), sha256: sha256(readFileSync(file)) }])), childManifestSha256: sha256(readFileSync(path.join(generated.output, ".colorstack-manifest.json"))), outputDigests, candidatePaths, candidateDigests, validators };
+  return { schemaVersion: 1, component: "hc-terminal-theme-composition", source: { hypercarrier: { commit: git(root, ["rev-parse", "HEAD"]), tree: git(root, ["rev-parse", "HEAD^{tree}"]) }, colorstack: verified.record.source }, selectionSha256: sha256(readFileSync(path.join(root, "config/colorstack-selection.json"))), ...(bound ? { bindingSha256: sha256(readFileSync(bound.file)) } : {}), templates: Object.fromEntries(Object.entries(templates).map(([key, file]) => [key, { path: path.relative(root, file), sha256: sha256(readFileSync(file)) }])), childManifestSha256: sha256(readFileSync(path.join(generated.output, ".colorstack-manifest.json"))), outputDigests, candidatePaths, candidateDigests, validators };
 }
 function validateReceipt(root, value) { const file = path.join(root, RECEIPT_SCHEMA); if (!normal(file)) fail("receipt-schema", "missing composition receipt schema"); try { validateSchema(value, json(file, "receipt-schema")); } catch (error) { fail("receipt-schema", error.message); } return value; }
-export function composeCandidate({ root = ROOT, outputRoot, debug = false, python = "python3", herdr = "herdr", ghostty = "ghostty", bindingPath = BINDING, herdrTemplatePath, ghosttyTemplatePath, sourceStatus = () => git(root, ["status", "--porcelain", "--untracked-files=normal"]), writeReceipt = writeFileSync, publish = renameSync } = {}) {
+export function composeCandidate({ root = ROOT, outputRoot, debug = false, python = "python3", herdr = "herdr", ghostty = "ghostty", bindingPath = "config/colorstack-rarebit-herdr-binding.json", herdrTemplatePath, ghosttyTemplatePath, sourceStatus = () => git(root, ["status", "--porcelain", "--untracked-files=normal"]), writeReceipt = writeFileSync, publish = renameSync } = {}) {
   if (sourceStatus()) fail("dirty-source", "HyperCarrier source worktree is dirty; commit source before composing a candidate");
   const destination = freshOutput(root, outputRoot); const parent = path.dirname(destination); if (!normal(parent)) fail("output-root", `output parent does not exist: ${parent}`);
   const staging = mkdtempSync(path.join(parent, `.${path.basename(destination)}.colorstack-`));
   try {
-    const verified = verifyComposition({ root, debug: true }); const bound = binding(root, bindingPath); const generated = generatedManifest(root, staging, verified.record, verified.selection, python);
-    const { herdr: herdrTemplate, ghostty: ghosttyTemplate } = resolveTemplates(root, { herdrTemplatePath, ghosttyTemplatePath });
-    const roles = herdrRoles(readFileSync(path.join(generated.output, "outputs/herdr"), "utf8")); const colors = {};
-    for (const [token, tone] of Object.entries(bound.value.tokens)) { const role = bound.value.summaryTones[tone]; if (!HEX.test(roles[role] ?? "")) fail("herdr", `generated Herdr role is missing or not strict hex: ${role}`); colors[token] = roles[role]; }
-    const herdrConfig = `${injectRarebitTokens(readFileSync(herdrTemplate, "utf8"), colors)}\n# HC Colorstack generated Herdr REGION: BEGIN\n${readFileSync(path.join(generated.output, "outputs/herdr"), "utf8")}# HC Colorstack generated Herdr REGION: END\n`;
-    const herdrPath = path.join(staging, "config/herdr/config.toml"), ghosttyPath = path.join(staging, "config/ghostty/config"), themePath = path.join(staging, "config/ghostty/themes/colorstack"); mkdirSync(path.dirname(herdrPath), { recursive: true }); mkdirSync(path.dirname(themePath), { recursive: true }); writeFileSync(herdrPath, herdrConfig); copyFileSync(ghosttyTemplate, ghosttyPath); copyFileSync(path.join(generated.output, "outputs/ghostty-theme"), themePath); writeFileSync(ghosttyPath, `${readFileSync(ghosttyPath, "utf8")}\nconfig-file = themes/colorstack\n`);
-    const validators = { herdr: { executable: herdr, arguments: ["config", "check"], environment: { HERDR_CONFIG_PATH: "config/herdr/config.toml" }, result: run(herdr, ["config", "check"], "herdr-validation", { env: { HERDR_CONFIG_PATH: "config/herdr/config.toml" }, cwd: staging }).trim(), exitCode: 0, binary: { executable: herdr, arguments: ["--version"], result: run(herdr, ["--version"], "herdr-identity", { cwd: staging }).trim() }, status: "passed" }, ghostty: { executable: ghostty, arguments: ["+validate-config", "--config-file=config/ghostty/config"], result: run(ghostty, ["+validate-config", "--config-file=config/ghostty/config"], "ghostty-validation", { cwd: staging }).trim(), exitCode: 0, binary: { executable: ghostty, arguments: ["--version"], result: run(ghostty, ["--version"], "ghostty-identity", { cwd: staging }).trim() }, status: "passed" } };
-    const data = validateReceipt(root, receipt(root, staging, verified, bound, generated, { herdr: herdrTemplate, ghostty: ghosttyTemplate }, validators)); writeReceipt(path.join(staging, "composition-receipt.json"), `${JSON.stringify(data, null, 2)}\n`); publish(staging, destination);
+    const verified = verifyComposition({ root, debug: true }); const generated = generatedManifest(root, staging, verified.record, verified.selection, python);
+    const templates = resolveTemplates(root, { herdrTemplatePath, ghosttyTemplatePath }); const bound = templates.herdr ? binding(root, bindingPath) : undefined; const colors = {};
+    if (templates.herdr) {
+      const roles = herdrRoles(readFileSync(path.join(generated.output, "outputs/herdr"), "utf8"));
+      for (const [token, tone] of Object.entries(bound.value.tokens)) { const role = bound.value.summaryTones[tone]; if (!HEX.test(roles[role] ?? "")) fail("herdr", `generated Herdr role is missing or not strict hex: ${role}`); colors[token] = roles[role]; }
+      const herdrConfig = `${injectRarebitTokens(readFileSync(templates.herdr, "utf8"), colors)}\n# HC Colorstack generated Herdr REGION: BEGIN\n${readFileSync(path.join(generated.output, "outputs/herdr"), "utf8")}# HC Colorstack generated Herdr REGION: END\n`;
+      const herdrPath = path.join(staging, "config/herdr/config.toml"); mkdirSync(path.dirname(herdrPath), { recursive: true }); writeFileSync(herdrPath, herdrConfig);
+    }
+    const ghosttyPath = path.join(staging, "config/ghostty/config"), themePath = path.join(staging, "config/ghostty/themes/colorstack"); mkdirSync(path.dirname(themePath), { recursive: true }); copyFileSync(templates.ghostty, ghosttyPath); copyFileSync(path.join(generated.output, "outputs/ghostty-theme"), themePath); writeFileSync(ghosttyPath, `${readFileSync(ghosttyPath, "utf8")}\nconfig-file = themes/colorstack\n`);
+    const validators = { ...(templates.herdr ? { herdr: { executable: herdr, arguments: ["config", "check"], environment: { HERDR_CONFIG_PATH: "config/herdr/config.toml" }, result: run(herdr, ["config", "check"], "herdr-validation", { env: { HERDR_CONFIG_PATH: "config/herdr/config.toml" }, cwd: staging }).trim(), exitCode: 0, binary: { executable: herdr, arguments: ["--version"], result: run(herdr, ["--version"], "herdr-identity", { cwd: staging }).trim() }, status: "passed" } } : {}), ghostty: { executable: ghostty, arguments: ["+validate-config", "--config-file=config/ghostty/config"], result: run(ghostty, ["+validate-config", "--config-file=config/ghostty/config"], "ghostty-validation", { cwd: staging }).trim(), exitCode: 0, binary: { executable: ghostty, arguments: ["--version"], result: run(ghostty, ["--version"], "ghostty-identity", { cwd: staging }).trim() }, status: "passed" } };
+    const data = validateReceipt(root, receipt(root, staging, verified, bound, generated, templates, validators)); writeReceipt(path.join(staging, "composition-receipt.json"), `${JSON.stringify(data, null, 2)}\n`); publish(staging, destination);
     return debug ? { status: "composed", outputRoot: destination, receipt: data, trace: { verification: verified.trace, generated: generated.manifest, tokenColors: colors } } : { status: "composed", outputRoot: destination, receipt: "composition-receipt.json" };
   } catch (error) { rmSync(staging, { recursive: true, force: true }); throw error; }
 }
-function main() { const args = process.argv.slice(2); const value = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; }; const debug = args.includes("--debug"); try { console.log(JSON.stringify(composeCandidate({ outputRoot: value("--output-root"), debug, python: value("--python-bin") ?? "python3", herdr: value("--herdr-bin") ?? "herdr", ghostty: value("--ghostty-bin") ?? "ghostty" }), null, debug ? 2 : 0)); } catch (error) { console.error(`Terminal theme composition failed [${error.code ?? "error"}]: ${error.message}; no candidate was produced and color-free live config remains unchanged`); process.exitCode = 1; } }
+function main() { const args = process.argv.slice(2); const value = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; }; const debug = args.includes("--debug"); try { console.log(JSON.stringify(composeCandidate({ outputRoot: value("--output-root"), debug, python: value("--python-bin") ?? "python3", herdr: value("--herdr-bin") ?? "herdr", herdrTemplatePath: value("--herdr-template"), ghostty: value("--ghostty-bin") ?? "ghostty" }), null, debug ? 2 : 0)); } catch (error) { console.error(`Terminal theme composition failed [${error.code ?? "error"}]: ${error.message}; no candidate was produced and color-free live config remains unchanged`); process.exitCode = 1; } }
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();

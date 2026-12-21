@@ -156,7 +156,7 @@ async function dispositionlessControl(agentDir: string, sessionFile: string) {
 }
 
 test("wire contract: the cast lint finds each banned escape and ignores comments and strings", () => {
-	const { scan } = createRequire(import.meta.url)("../scripts/lint-casts.cjs") as { scan: (file: string, text: string) => string[] };
+	const { scan } = createRequire(import.meta.url)("../scripts/lint-casts.cjs") as { scan: (file: string, text: string) => { at: string; what: string }[] };
 	const found = scan("x.ts", 'const a = b as never; const c = (d as unknown) as E; let f: any; // as never, any\nconst g = "as unknown as";');
-	assert.deepEqual(found, ["x.ts:1:11 `as never`", "x.ts:1:33 `as unknown as`", "x.ts:1:61 `any`"]);
+	assert.deepEqual(found.map((site) => `${site.at} ${site.what}`), ["x.ts:1:11 `as never`", "x.ts:1:33 `as unknown as`", "x.ts:1:61 `any`"]);
 });

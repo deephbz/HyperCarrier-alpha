@@ -1,58 +1,35 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { chromium, type Browser, type Page, type WebSocketRoute } from "playwright";
-import { build } from "vite";
-import react from "@vitejs/plugin-react";
+import { test } from "node:test";
+import type { Page, WebSocketRoute } from "playwright";
 import { ArcReplica } from "../src/hub/arc-replica.ts";
 import { serviceStatus } from "../src/arc/service/status.ts";
 import { arcPanelFixture } from "./arc-panel-fixture.ts";
-import { catchAllRoute } from "./catch-all-route.ts";
-// @ts-ignore: shared browser discovery is plain ESM.
-import { findChrome } from "../scripts/perf/browser.mjs";
+import { component, componentPage, src } from "./component-page.ts";
+import { ENGINE_NAMES, engineSkip } from "./engines.ts";
 
-const web = fileURLToPath(new URL("../web", import.meta.url));
-const origin = "http://localhost";
-let browser: Browser, script: string, css: string;
-before(async () => {
-	const entry = join(web, "arc-panel-test.js");
-	const result = await build({ configFile: false, root: web, logLevel: "silent", define: { "process.env.NODE_ENV": JSON.stringify("production") }, plugins: [react(), {
-		name: "arc-panel-test", resolveId: (id) => id === entry ? `\0${entry}` : undefined,
-		load: (id) => id === `\0${entry}` ? `import React from 'react'; import { createRoot } from 'react-dom/client'; import { PiPanel } from ${JSON.stringify(join(web, "src/views/PiPanel.tsx"))};
-		createRoot(document.getElementById('root')).render(React.createElement(PiPanel, {name:'arc', host:'devbox', threadId:'pi:arc-demo', summary:{id:'pi:arc-demo', activity:'idle', live:true, updatedAt:1792529400000}, setPanel:()=>{}}));` : undefined,
-	}], build: { write: false, minify: false, lib: { entry, formats: ["iife"], name: "ArcPanelTest" } } });
-	const output = (Array.isArray(result) ? result[0]! : result) as { output: { type: string; code?: string; source?: string; fileName: string }[] };
-	script = output.output.find((item) => item.type === "chunk")!.code!;
-	css = readFileSync(join(web, "src/styles.css"), "utf8") + output.output.filter((item) => item.fileName.endsWith(".css")).map((item) => item.source).join("\n");
-	browser = await chromium.launch({ headless: true, executablePath: findChrome() });
-});
-after(async () => { await browser?.close(); });
+const ARC = component("arc-panel", `import React from 'react'; import { createRoot } from 'react-dom/client'; import { PiPanel } from ${src("views/PiPanel.tsx")};
+		createRoot(document.getElementById('root')).render(React.createElement(PiPanel, {name:'arc', host:'devbox', threadId:'pi:arc-demo', summary:{id:'pi:arc-demo', activity:'idle', live:true, updatedAt:1792529400000}, setPanel:()=>{}}));`);
 const frames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
-test("Arc replica suppresses equal heartbeats but sends real service changes to the panel", async t => {
+for (const engine of ENGINE_NAMES) test(`Arc replica suppresses equal heartbeats but sends real service changes to the panel (${engine})`, { skip: engineSkip(engine) }, async t => {
  const dir = mkdtempSync(join(tmpdir(), "arc-panel-heartbeat-"));
- const page = await browser.newPage();
  let socket: WebSocketRoute | undefined, sid = 0, updates = 0;
  const fixture = arcPanelFixture(), stamp = { id: "synthetic", order: 1, line: null };
  const replica = new ArcReplica({ dir, host: "devbox", requester: "hub", send: () => true, changed() {
   if (socket) { updates++; socket.send(JSON.stringify({ t: "snap", sid, value: { ...fixture, ...replica.value("pi:arc-demo") } })); }
  } });
- t.after(async () => { socket = undefined; replica.disconnect(); await page.context().close(); rmSync(dir, { recursive: true, force: true }); });
+ t.after(() => { socket = undefined; replica.disconnect(); rmSync(dir, { recursive: true, force: true }); });
  const service = serviceStatus("devbox", { state: "running", running: true, stamp });
  replica.receive({ t: "arc.hello", generation: "one", stamp, expected: stamp, service });
  replica.receive({ t: "arc.status", generation: "one", seq: 1, service, statuses: [], scheduled: [] });
- await catchAllRoute(page, origin, route => route.fulfill(new URL(route.request().url()).pathname === "/component.js"
-  ? { contentType: "text/javascript", body: script }
-  : { contentType: "text/html", body: `<meta charset="utf-8"><style>${css}</style><div id="root"></div><script src="/component.js"></script>` }));
- await page.routeWebSocket("**/ws", client => client.onMessage(data => {
+ const { page } = await componentPage(t, { engine, serve: ARC, timeout: 30_000, hub: client => client.onMessage(data => {
   const frame = JSON.parse(String(data));
   if (frame.t === "sub") { socket = client; sid = frame.sid; client.send(JSON.stringify({ t: "snap", sid, value: { ...fixture, ...replica.value("pi:arc-demo") } })); }
- }));
- await page.goto(origin);
+ }) });
  await page.getByRole("button", { name: "Build", exact: true }).waitFor();
  replica.receive({ t: "arc.status", generation: "one", seq: 2, service: structuredClone(service), statuses: [], scheduled: [] });
  await frames(page); assert.equal(updates, 0, "an equal heartbeat does not send a panel update");
@@ -62,22 +39,15 @@ test("Arc replica suppresses equal heartbeats but sends real service changes to 
  assert.equal(await page.getByRole("button", { name: "Build", exact: true }).isDisabled(), true);
 });
 
-test("Arc panel renders chapters without timestamps and keeps disclosure usable", async (t) => {
+for (const engine of ENGINE_NAMES) test(`Arc panel renders chapters without timestamps and keeps disclosure usable (${engine})`, { skip: engineSkip(engine) }, async (t) => {
  for (const at of [null, "not-a-time"]) await t.test(at === null ? "null time" : "unparseable time", async (t) => {
- const page = await browser.newPage({ viewport: { width: 380, height: 1000 }, timezoneId: "UTC" });
- t.after(() => page.context().close());
- const value = arcPanelFixture(2), errors: string[] = [];
+ const value = arcPanelFixture(2);
  value.sourceCount = value.receipt!.asOfCount;
  Object.assign(value.receipt!.chapters[1]!, { firstAt: at, lastAt: at });
- page.on("pageerror", error => errors.push(error.message));
- await catchAllRoute(page, origin, route => route.fulfill(new URL(route.request().url()).pathname === "/component.js"
-  ? { contentType: "text/javascript", body: script }
-  : { contentType: "text/html", body: `<meta charset="utf-8"><style>${css}</style><div id="root"></div><script src="/component.js"></script>` }));
- await page.routeWebSocket("**/ws", client => client.onMessage(data => {
+ const { page, errors } = await componentPage(t, { engine, serve: ARC, timeout: 30_000, context: { viewport: { width: 380, height: 1000 }, timezoneId: "UTC" }, hub: client => client.onMessage(data => {
   const frame = JSON.parse(String(data));
   if (frame.t === "sub") client.send(JSON.stringify({ t: "snap", sid: frame.sid, value }));
- }));
- await page.goto(origin);
+ }) });
  await page.locator(".arc-goal").waitFor({ timeout: 5000 });
  assert.deepEqual(errors, []);
  assert.match(await page.locator(".arc-status").innerText(), /covers to time unavailable/);
@@ -96,22 +66,16 @@ test("Arc panel renders chapters without timestamps and keeps disclosure usable"
  });
 });
 
-test("Arc render fault stays inside the panel and Retry view does not Build", async (t) => {
- const page = await browser.newPage({ viewport: { width: 720, height: 1000 } });
- t.after(() => page.context().close());
+for (const engine of ENGINE_NAMES) test(`Arc render fault stays inside the panel and Retry view does not Build (${engine})`, { skip: engineSkip(engine) }, async (t) => {
  const value = arcPanelFixture(2);
  // A non-renderable claim forces a descendant render exception without a production fault switch.
  value.receipt!.goal.text = { forced: "render fault" } as unknown as string;
  const peers: { client: WebSocketRoute; sid: string }[] = [], operations: string[] = [];
- await catchAllRoute(page, origin, route => route.fulfill(new URL(route.request().url()).pathname === "/component.js"
-  ? { contentType: "text/javascript", body: script }
-  : { contentType: "text/html", body: `<meta charset="utf-8"><style>${css}</style><div id="root"></div><script src="/component.js"></script>` }));
- await page.routeWebSocket("**/ws", client => client.onMessage(data => {
+ const { page } = await componentPage(t, { engine, serve: ARC, timeout: 30_000, context: { viewport: { width: 720, height: 1000 } }, hub: client => client.onMessage(data => {
   const frame = JSON.parse(String(data));
   if (frame.t === "sub") { peers.push({ client, sid: frame.sid }); client.send(JSON.stringify({ t: "snap", sid: frame.sid, value })); }
   if (frame.t === "req") operations.push(frame.op);
- }));
- await page.goto(origin);
+ }) });
  await page.getByRole("alert").filter({ hasText: "Arc could not be displayed" }).waitFor({ timeout: 5000 });
  const preferred = page.getByRole("button", { name: "Open Arc by default", exact: true });
  await preferred.click();
@@ -131,21 +95,15 @@ test("Arc render fault stays inside the panel and Retry view does not Build", as
  assert.ok(!operations.includes("view.arc.build"), "retry only re-renders the saved Arc");
 });
 
-test("Arc Goal uses the Now body style on desktop and touch", async (t) => {
+for (const engine of ENGINE_NAMES) test(`Arc Goal uses the Now body style on desktop and touch (${engine})`, { skip: engineSkip(engine) }, async (t) => {
 	for (const hasTouch of [false, true]) {
 		await t.test(hasTouch ? "touch" : "desktop", async (t) => {
-			const page = await browser.newPage({ hasTouch, viewport: { width: hasTouch ? 380 : 720, height: 1000 } });
-			t.after(() => page.context().close());
 			const value = arcPanelFixture();
 			value.receipt!.kept = ["goal"];
-			await catchAllRoute(page, origin, (route) => route.fulfill(new URL(route.request().url()).pathname === "/component.js"
-				? { contentType: "text/javascript", body: script }
-				: { contentType: "text/html", body: `<meta charset="utf-8"><style>${css}</style><div id="root"></div><script src="/component.js"></script>` }));
-			await page.routeWebSocket("**/ws", (client) => client.onMessage((data) => {
+			const { page } = await componentPage(t, { engine, serve: ARC, timeout: 30_000, context: { hasTouch, viewport: { width: hasTouch ? 380 : 720, height: 1000 } }, hub: (client) => client.onMessage((data) => {
 				const frame = JSON.parse(String(data));
 				if (frame.t === "sub") client.send(JSON.stringify({ t: "snap", sid: frame.sid, value }));
-			}));
-			await page.goto(origin);
+			}) });
 			await page.locator(".arc-goal").waitFor();
 			const styles = await page.evaluate(() => {
 				const style = (selector: string) => {
@@ -166,23 +124,14 @@ test("Arc Goal uses the Now body style on desktop and touch", async (t) => {
 	}
 });
 
-test("Arc service facts, request outcomes, loss disclosure and stale elapsed on desktop and touch", async (t) => {
+for (const engine of ENGINE_NAMES) test(`Arc service facts, request outcomes, loss disclosure and stale elapsed on desktop and touch (${engine})`, { skip: engineSkip(engine) }, async (t) => {
 	for (const hasTouch of [false, true]) await t.test(hasTouch ? "touch" : "desktop", async (t) => {
-		const page = await browser.newPage({ hasTouch, viewport: { width: hasTouch ? 380 : 720, height: 1000 }, timezoneId: "UTC" });
-		t.after(() => page.context().close());
-		await page.clock.install({ time: new Date("2026-11-03T04:00:00Z") });
 		const value = arcPanelFixture();
 		const rendered: Record<string, string> = {};
 		let socket: WebSocketRoute, sid: number, buildRequestId: number;
 		let refuseDismiss = false;
-		const requests: { op: string; args: Record<string, unknown> }[] = [], errors: string[] = [];
-		page.on("pageerror", (e) => errors.push(e.message));
-		await catchAllRoute(page, origin, (route) => {
-			const url = new URL(route.request().url());
-			assert.equal(url.origin, origin);
-			return route.fulfill(url.pathname === "/component.js" ? { contentType: "text/javascript", body: script } : { contentType: "text/html", body: `<meta charset="utf-8"><style>${css}</style><div id="root"></div><script src="/component.js"></script>` });
-		});
-		await page.routeWebSocket("**/ws", (client) => {
+		const requests: { op: string; args: Record<string, unknown> }[] = [];
+		const hub = (client: WebSocketRoute) => {
 			socket = client;
 			client.onMessage((data) => {
 				const frame = JSON.parse(String(data));
@@ -193,9 +142,9 @@ test("Arc service facts, request outcomes, loss disclosure and stale elapsed on 
 					client.send(JSON.stringify({ t: "res", id: frame.id, ok: true, value: frame.op === "view.arc.dismiss" ? refuseDismiss ? { outcome: "refused", code: "source" } : { outcome: "dismissed", revision: 2 } : { outcome: "unknown", requestId: "synthetic-request" } }));
 				}
 			});
-		});
+		};
+		const { page, errors } = await componentPage(t, { engine, serve: ARC, timeout: 30_000, context: { hasTouch, viewport: { width: hasTouch ? 380 : 720, height: 1000 }, timezoneId: "UTC" }, init: (page) => page.clock.install({ time: new Date("2026-11-03T04:00:00Z") }), hub });
 		const send = async () => { socket!.send(JSON.stringify({ t: "snap", sid: sid!, value })); await frames(page); };
-		await page.goto(origin);
 		await page.locator(".arc-goal").waitFor();
 		assert.equal(requests.length, 0);
 		await page.getByRole("button", { name: "Build", exact: true }).click();
@@ -363,20 +312,11 @@ test("Arc service facts, request outcomes, loss disclosure and stale elapsed on 
 	});
 });
 
-test("Arc panel: source disclosure, timeline sync, scoped boards, receipt arrivals and narrow themes", async (t) => {
-	const page = await browser.newPage({ viewport: { width: 720, height: 1000 }, timezoneId: "UTC" });
-	t.after(() => page.context().close());
-	page.setDefaultTimeout(5000);
-	const errors: string[] = [], requests: { op: string; args: Record<string, unknown> }[] = [];
-	page.on("pageerror", (error) => errors.push(error.message));
+for (const engine of ENGINE_NAMES) test(`Arc panel: source disclosure, timeline sync, scoped boards, receipt arrivals and narrow themes (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const requests: { op: string; args: Record<string, unknown> }[] = [];
 	let socket: WebSocketRoute, sid: number;
 	let value = arcPanelFixture();
-	await catchAllRoute(page, origin, (route) => {
-		const url = new URL(route.request().url());
-		if (url.pathname === "/component.js") return route.fulfill({ contentType: "text/javascript", body: script });
-		return route.fulfill({ contentType: "text/html", body: `<meta charset="utf-8"><style>${css}\n#root,.panel{width:100%;height:100vh;min-width:0}.panel-body{overflow-anchor:none}</style><div id="root"></div><script src="/component.js"></script>` });
-	});
-	await page.routeWebSocket("**/ws", (client) => {
+	const hub = (client: WebSocketRoute) => {
 		socket = client;
 		client.onMessage((data) => {
 			const frame = JSON.parse(String(data));
@@ -386,8 +326,8 @@ test("Arc panel: source disclosure, timeline sync, scoped boards, receipt arriva
 				client.send(JSON.stringify({ t: "res", id: frame.id, ok: true, value: frame.op === "thread.entry" ? { text: `The source starts here. Evidence for ${frame.args.entry}. The source ends here.`, next: 0, more: false, version: "fixture" } : {} }));
 			}
 		});
-	});
-	await page.goto(origin);
+	};
+	const { page, errors } = await componentPage(t, { engine, serve: ARC, timeout: 5000, navigation: 5000, context: { viewport: { width: 720, height: 1000 }, timezoneId: "UTC" }, head: "<style>#root,.panel{width:100%;height:100vh;min-width:0}.panel-body{overflow-anchor:none}</style>", hub });
 	await page.getByRole("heading", { name: "Chapters (15)", exact: true }).waitFor();
 	assert.equal(requests.length, 0, "reading a receipt makes no request or Build");
 	assert.deepEqual(await page.locator(".arc-needs [data-point]").evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-point"))), ["K1", "K2", "K5"]);

@@ -13,7 +13,9 @@ type StoredCommand = { command: ArcCommand; result?: ArcResult | { outcome: "not
 type ReceiptHead = { revision: number; sessionRef: string; asOfCount: number; selector: string; tier: string; fingerprint: string; needsYou: number; oldestAt?: string; builds: number };
 type Disk = { v2Removed?: true; receipts: Record<string, ReceiptHead>; commands: Record<string, StoredCommand>; latest: Record<string, string> };
 const key = (id: string) => createHash("sha256").update(id).digest("hex");
-type ReplicaOptions = { dir: string; host: string; requester: string; send(command: ArcCommand): boolean; changed(): void; timeoutMs?: number };
+// changed(rows): replica state changed; rows is true only when a receipt head changed, the one input that thread rows
+// read (views/arc.ts summarize). Service and command state reach only the arc view.
+type ReplicaOptions = { dir: string; host: string; requester: string; send(command: ArcCommand): boolean; changed(rows: boolean): void; timeoutMs?: number };
 export class ArcReplica {
  private options: ReplicaOptions;
  private disk: Disk;
@@ -57,7 +59,7 @@ export class ArcReplica {
    this.committed = serialized;
   } catch (error) {
    this.disk = JSON.parse(this.committed); this.storeFault = "Arc read copy could not be saved. Check the hub cache and restart this hub.";
-   this.compatible = this.fresh = false; this.options.changed(); throw error;
+   this.compatible = this.fresh = false; this.options.changed(false); throw error;
   }
  }
  get stamp(): Stamp | null { return this.reachable ? this.lastStamp : null; }
@@ -78,15 +80,15 @@ export class ArcReplica {
   if (this.reachable) this.since = new Date().toISOString();
   this.reachable = this.fresh = this.compatible = false; this.generation = undefined; this.serviceWait.clear();
   for (const [id, timer] of this.inflight) { clearTimeout(timer); this.finish(id, { outcome: "unknown" }); }
-  this.inflight.clear(); this.options.changed();
+  this.inflight.clear(); this.options.changed(false);
  }
- linkError(detail: string) { this.lastStamp = null; this.reachable = true; this.fresh = this.compatible = false; this.service = serviceStatus(this.options.host, { state: "error", detail }); this.options.changed(); }
+ linkError(detail: string) { this.lastStamp = null; this.reachable = true; this.fresh = this.compatible = false; this.service = serviceStatus(this.options.host, { state: "error", detail }); this.options.changed(false); }
  receive(frame: ArcFrame) {
   if (this.storeFault) return;
   try { this.apply(frame); }
   catch (error) {
    this.storeFault ??= "Arc read copy could not be saved. Check the hub cache and restart this hub.";
-   this.compatible = this.fresh = false; this.options.changed(); throw error;
+   this.compatible = this.fresh = false; this.options.changed(false); throw error;
   }
  }
  private apply(frame: ArcFrame) {
@@ -98,7 +100,7 @@ export class ArcReplica {
    this.reachable = true; this.compatible = order === "same" && frame.service.outcome !== "refused";
    this.fresh = false;
    if (order !== "same") this.service = { ...frame.service, state: "error", code: "build-mismatch", detail: order === "older" ? `This AmPi is older than ${this.options.host}. Update it.` : replacementText(this.options.host, frame.service.detail ?? "the older service is still running", frame.service.serviceLogPath) };
-   this.options.changed();
+   this.options.changed(false);
    if (this.compatible) this.resend();
   } else if (frame.t === "arc.receipt") {
    if (!this.compatible || frame.revision <= (this.disk.receipts[key(frame.sessionRef)]?.revision ?? 0)) return;
@@ -109,7 +111,7 @@ export class ArcReplica {
    try { writeFileSync(fd, JSON.stringify(r)); fsyncSync(fd); } finally { closeSync(fd); }
    renameSync(temp, path);
    this.disk.receipts[key(frame.sessionRef)] = head; this.save(); this.receipts.delete(frame.sessionRef);
-   if (prior) rmSync(this.receiptPath(prior), { force: true }); this.options.changed();
+   if (prior) rmSync(this.receiptPath(prior), { force: true }); this.options.changed(true);
   } else if (frame.t === "arc.status") {
    if (frame.generation !== this.generation || frame.seq <= this.seq) return;
    const prior = [this.lastStamp, this.service, this.fresh, this.statuses, this.scheduled, this.expiredDeadlines];
@@ -120,7 +122,7 @@ export class ArcReplica {
    this.expiredDeadlines = [...this.statuses.values(), ...this.scheduled.values()]
     .filter(value => value.nextAt && !(Date.parse(value.nextAt) > Date.now()))
     .map(value => `${value.sessionRef}:${value.nextAt}`).sort();
-   if (!isDeepStrictEqual(prior, [this.lastStamp, this.service, this.fresh, this.statuses, this.scheduled, this.expiredDeadlines])) this.options.changed();
+   if (!isDeepStrictEqual(prior, [this.lastStamp, this.service, this.fresh, this.statuses, this.scheduled, this.expiredDeadlines])) this.options.changed(false);
    if (this.compatible) this.resend();
   } else {
    const stored = this.disk.commands[key(frame.requestId)];
@@ -129,7 +131,7 @@ export class ArcReplica {
    if (transient) this.serviceWait.add(frame.requestId); else this.serviceWait.delete(frame.requestId);
    const result = transient ? { outcome: "unknown" as const } : frame.result;
    if (result.outcome !== "unknown") { stored.result = result; stored.pending = false; this.save(); }
-   this.finish(frame.requestId, result); this.options.changed();
+   this.finish(frame.requestId, result); this.options.changed(false);
   }
  }
  private finish(id: string, result: ArcResult | { outcome: "unknown" } | { outcome: "not-sent" }) {
@@ -141,7 +143,7 @@ export class ArcReplica {
  private send(stored: StoredCommand) {
   const id = stored.command.requestId;
   if (this.inflight.has(id) || !this.compatible || !this.reachable || this.service?.running !== true) return;
-  const timer = setTimeout(() => { this.finish(id, { outcome: "unknown" }); this.options.changed(); }, this.options.timeoutMs ?? 10_000);
+  const timer = setTimeout(() => { this.finish(id, { outcome: "unknown" }); this.options.changed(false); }, this.options.timeoutMs ?? 10_000);
   timer.unref(); this.inflight.set(id, timer);
   if (!this.options.send(stored.command)) { clearTimeout(timer); this.inflight.delete(id); this.finish(id, { outcome: "unknown" }); }
  }
@@ -154,7 +156,7 @@ export class ArcReplica {
   const stored = existing ?? { command, pending: !refusal, ...(refusal ? { result: refusal } : {}) };
   this.disk.commands[key(id)] = stored;
   if (command.kind !== "dismiss") this.disk.latest[key(command.sessionRef)] = id;
-  this.save(); this.options.changed();
+  this.save(); this.options.changed(false);
   if (stored.result) return Promise.resolve(stored.result);
   const result = new Promise<ArcResult | { outcome: "unknown" } | { outcome: "not-sent" }>(resolve => {
    const listeners = this.waiting.get(id) ?? new Set(); listeners.add(resolve); this.waiting.set(id, listeners);

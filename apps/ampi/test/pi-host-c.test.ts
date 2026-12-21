@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Hub } from "../src/hub/hub.ts";
 import { Browser } from "./helpers.ts";
-import { Agent, control, fixture, replaceFile } from "./pi-fixtures.ts";
+import { Agent, carrierConfig, carrierEnv, control, fixture, replaceFile } from "./pi-fixtures.ts";
 import { PI_VIEWS } from "../src/pi/views/index.ts";
 import { BOOTSTRAP, CONTROL_PROTOCOL, PiHost, agentLaunch, modelLimits } from "../src/pi/host.ts";
 import { controlStamp, skewText, stamp, VERSION_SKEW } from "../src/shared/build.ts";
@@ -182,7 +182,7 @@ test("pi host: a live control descriptor makes a Session present before its file
 	const sent = await browser.req("devbox", "thread.submit", { threadId: "pi:sess-e", content: "first words", whenBusy: "steer" });
 	assert.deepEqual(sent, { via: "control", evidence: "started", entryId: "e-first" });
 	assert.deepEqual(live.requests.filter((r) => r.op === "submit").map((r) => r.text), ["first words"]);
-	assert.deepEqual(f.herdrCalls(), [], "no keys were sent");
+	assert.deepEqual(f.carrierCalls(), [], "no keys were sent");
 
 	// Pi writes the file with the first message: one thread, now with its transcript.
 	writeFileSync(file, line({ type: "session", version: 3, id: "sess-e", timestamp: new Date().toISOString(), cwd: "/fresh" }) + user("e-first", null, 10, "first words"));
@@ -205,7 +205,7 @@ test("pi host: a slash command goes to a control that serves it or as keys to th
 	assert.deepEqual(ctl.requests.filter((r) => r.op === "command").map(({ id: _id, ...r }) => r), [{ op: "command", name: "model", args: "m2", key: "k-1" }]);
 	// The control's error detail reaches the composer, so an ambiguous id can name its matches.
 	await assert.rejects(browser.req("devbox", "thread.command", { threadId: "pi:sess-a", name: "model", args: "x" }), (e: any) => e.code === "bad_args" && e.matches?.join() === "p/x,q/x");
-	assert.ok(!f.herdrCalls().some((c) => c.join(" ").includes("/model")), "a command with a live control reached a pane as keys");
+	assert.ok(!f.carrierCalls().some((c) => c.join(" ").includes("/model")), "a command with a live control reached a pane as keys");
 	assert.equal(ctl.requests.filter((r) => r.op === "submit").length, 0, "no command reached Pi as a message");
 });
 
@@ -225,8 +225,8 @@ async function noControl(t: any) {
 		Object.assign(state.agents.find((a: any) => a.pane_id === pane), fields);
 		f.setState(state);
 	};
-	// Every Herdr write that carries slash text: what reached a pane.
-	const typed = () => f.herdrCalls().filter((c) => c.some((a) => a.startsWith("/")));
+	// Every carrier write that carries slash text: what reached a pane.
+	const typed = () => f.carrierCalls().filter((c) => c.some((a: unknown) => String(a).startsWith("/")));
 	const command = (threadId: string, name: string, args?: string) => browser.req("devbox", "thread.command", { threadId, name, ...(args ? { args } : {}) });
 	return { f, browser, ctl, threads, setPane, typed, command };
 }
@@ -238,15 +238,15 @@ test("pi host: with no control a command is typed with Enter, even while Pi work
 	// status sits in the editor's top border.
 	setPane("w1:p1", { agent_status: "working", screen: piScreen("", `── ⠋ Working ${"─".repeat(27)}`) });
 	const ack = await browser.req("devbox", "thread.command", { threadId: "pi:sess-b", name: "model", args: "m2", key: "k-2", whenBusy: "followUp" });
-	assert.ok(!f.herdrCalls().some((c) => c.includes("alt+enter")), "a command is never queued with Alt+Enter");
-	assert.deepEqual(typed(), [["agent", "prompt", "w1:p1", "/model m2"]]);
+	assert.ok(!f.carrierCalls().some((c) => c.includes("alt+enter")), "a command is never queued with Alt+Enter");
+	assert.deepEqual(typed(), [["type", "w1:p1", "/model m2"]]);
 	assert.deepEqual([ack.via, ack.disposition, ack.evidence], ["keys", "dispatched", "sent"], "keys carry no receipt");
 	// A name from this Session's last command list stays known after its control goes away. The Host can still show
 	// the control as live; it passes the pane anyway, and the agent finds no control when it sends.
 	setPane("w1:p2", { agent_status: "idle", screen: piScreen("") });
 	await ctl.close();
 	await command("pi:sess-a", "review", "now");
-	assert.deepEqual(typed().at(-1), ["agent", "prompt", "w1:p2", "/review now"]);
+	assert.deepEqual(typed().at(-1), ["type", "w1:p2", "/review now"]);
 	assert.equal(ctl.requests.filter((r) => r.op === "submit").length, 0, "no command reached Pi as a message");
 });
 
@@ -311,7 +311,7 @@ test("pi host: the editor check reads every real Pi screen shape", async (t) => 
 test("pi host: with no control a message is typed only into an empty editor, and slash text never as a message", async (t) => {
 	const { f, browser, setPane } = await noControl(t);
 	const submit = (content: string, asText?: true) => browser.req("devbox", "thread.submit", { threadId: "pi:sess-b", content, whenBusy: "steer", ...(asText ? { asText } : {}) });
-	const reached = (text: string) => f.herdrCalls().filter((c) => c.some((a) => a.includes(text)));
+	const reached = (text: string) => f.carrierCalls().filter((c) => c.some((a: unknown) => String(a).includes(text)));
 	// Leftover text and the typed message would merge into one message.
 	setPane("w1:p1", { screen: piScreen("half a thought") });
 	await assert.rejects(submit("hello"), (e: any) => e.code === "editor_not_empty");
@@ -321,7 +321,7 @@ test("pi host: with no control a message is typed only into an empty editor, and
 	await assert.rejects(submit("/model x", true), (e: any) => e.code === "needs_control" && /no live control/.test(e.message));
 	assert.deepEqual(reached("/model x"), [], "slash text reached a pane as a message");
 	await submit("hello");
-	assert.deepEqual(reached("hello"), [["agent", "prompt", "w1:p1", "hello"]]);
+	assert.deepEqual(reached("hello"), [["type", "w1:p1", "hello"]]);
 });
 
 test("pi host: slash text is a message only when the page marks it, before any route", async (t) => {
@@ -331,11 +331,11 @@ test("pi host: slash text is a message only when the page marks it, before any r
 	const threads = browser.sub("devbox", { kind: "threads" });
 	await browser.until<any>(threads, (v) => v.threads["pi:sess-a"]?.control === true && v.threads["pi:sess-b"]?.live === true);
 	const submit = (threadId: string, asText?: true) => browser.req("devbox", "thread.submit", { threadId, content: "/model x", whenBusy: "steer", ...(asText ? { asText } : {}) });
-	const before = f.herdrCalls().length;
+	const before = f.carrierCalls().length;
 	for (const threadId of ["pi:sess-a", "pi:sess-b"])
 		await assert.rejects(submit(threadId), (e: any) => e.code === "invalid" && e.message === "Slash text goes as a message only with asText; send a command with thread.command.");
 	assert.equal(ctl.requests.filter((r) => r.op === "submit").length, 0, "an unmarked slash submit reached the control");
-	assert.equal(f.herdrCalls().length, before, "an unmarked slash submit reached Herdr");
+	assert.equal(f.carrierCalls().length, before, "an unmarked slash submit reached the carrier");
 	await submit("pi:sess-a", true);
 	assert.deepEqual(ctl.requests.filter((r) => r.op === "submit").map((r) => r.text), ["/model x"], "a marked slash submit goes as text");
 });
@@ -363,11 +363,11 @@ test("pi host: a new control endpoint for the Session drops the command names th
 test("pi host: with no control a name Pi does not run is refused before any keys", async (t) => {
 	const { f, setPane, typed, command } = await noControl(t);
 	setPane("w1:p1", { screen: piScreen("") });
-	const before = f.herdrCalls().length;
+	const before = f.carrierCalls().length;
 	await assert.rejects(command("pi:sess-b", "modle", "m3"), (e: any) => e.code === "unknown_command");
 	// A name seen in another Session's list is not one this Pi runs.
 	await assert.rejects(command("pi:sess-b", "review"), (e: any) => e.code === "unknown_command");
-	assert.equal(f.herdrCalls().length, before, "an unknown name reached the pane");
+	assert.equal(f.carrierCalls().length, before, "an unknown name reached the pane");
 	assert.deepEqual(typed(), []);
 });
 
@@ -388,7 +388,7 @@ const SKEWED = [
 	["unstamped", null],
 ] as const;
 // Nothing a test sends may reach the pane as keys while a control holds the Session.
-const typedAny = (f: any, ...texts: string[]) => f.herdrCalls().some((c: string[]) => c.some((a) => texts.some((x) => a.includes(x)) || a.startsWith("/model")));
+const typedAny = (f: any, ...texts: string[]) => f.carrierCalls().some((c: unknown[]) => c.some((a: unknown) => texts.some((x) => String(a).includes(x)) || String(a).startsWith("/model")));
 
 test("pi host: a control of another build, or of none, serves every op idle or busy, and the hub logs the drift once", async (t) => {
 	const logged: string[] = [];
@@ -547,7 +547,7 @@ test("pi host: images go only through a live control; keys or too large a set re
 	await assert.rejects(browser.req("devbox", "thread.submit", { threadId: "pi:sess-a", content: "x", images: [big], whenBusy: "steer" }), (e: any) => e.code === "too_large");
 	// A pane with no control: keys cannot type an image, and the text must not go without it.
 	await assert.rejects(browser.req("devbox", "thread.submit", { threadId: "pi:sess-b", content: "see this", images: [PNG], whenBusy: "steer" }), (e: any) => e.code === "no_control");
-	assert.ok(!f.herdrCalls().some((c) => c.includes("see this")), "no text reached a pane as keys");
+	assert.ok(!f.carrierCalls().some((c) => c.includes("see this")), "no text reached a pane as keys");
 	assert.equal(ctl.requests.filter((r) => r.op === "submit").length, 2);
 });
 
@@ -572,12 +572,12 @@ test("agent launch: a local Host runs the hub's own Node without a shell; a remo
 	});
 });
 
-/** A local PiHost on the fixture's fake herdr; resolves once its agent says hello. */
+/** A local PiHost on the fixture's fake carrier; resolves once its agent says hello. */
 async function localAgent(t: { after: (fn: () => unknown) => void }, f: ReturnType<typeof fixture>, extra: { remoteNode?: string; env?: Record<string, string> }) {
 	const host = new PiHost({
 		id: "devbox", label: "devbox", kind: "pi-local", cacheDir: join(f.dir, "cache"), remoteNode: extra.remoteNode,
-		agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 150, teams: false },
-		env: { HOME: f.dir, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl"), ...extra.env },
+		agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 150, teams: false, ...carrierConfig },
+		env: { HOME: f.dir, ...carrierEnv(f.dir), ...extra.env },
 	});
 	t.after(() => host.stop());
 	host.start();

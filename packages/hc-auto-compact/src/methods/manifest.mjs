@@ -3,6 +3,20 @@
 
 export const estimateTokens = (text) => Math.ceil(String(text ?? "").length / 4);
 
+// Text clips count UTF-16 units, as String#length does. A cut never splits a
+// surrogate pair, so a clip of valid text stays valid text.
+const isHighSurrogate = (code) => code >= 0xd800 && code <= 0xdbff;
+
+/** The first `max` UTF-16 units of `text`, one fewer when the cut would split a surrogate pair. */
+export function headUnits(text, max) {
+  if (text.length <= max) return text;
+  const end = max > 0 && isHighSurrogate(text.charCodeAt(max - 1)) ? max - 1 : Math.max(0, max);
+  return text.slice(0, end);
+}
+
+/** `text` when it fits in `max` units; otherwise its head and `…`, at most `max` units. */
+export const clipUnits = (text, max) => (text.length > max ? `${headUnits(text, max - 1)}…` : text);
+
 const textOf = (content) => {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -18,7 +32,7 @@ const textOf = (content) => {
 
 const oneLine = (value, max) => {
   const s = String(value ?? "").replace(/\s+/g, " ").trim();
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  return clipUnits(s, max);
 };
 
 /**

@@ -85,9 +85,9 @@ test("host lists render: before the first agents list, saved rows stay listed as
 	const data = { host: { id: "devbox", label: "devbox", kind: "pi-local", status: "connected", attempts: 0 }, threads: [row], stale: false, listing: true };
 	const side = text(renderToStaticMarkup(createElement(section as never, { data, hosts: [data.host], route: {}, filter: "" })));
 	assert.match(side, /Looking for live Sessions….*Not placed yet \(1\)/);
-	assert.doesNotMatch(side, /Not in a pane/);
+	assert.doesNotMatch(side, /Not in a block/);
 	const listed = text(renderToStaticMarkup(createElement(section as never, { data: { ...data, listing: undefined }, hosts: [data.host], route: {}, filter: "" })));
-	assert.match(listed, /Not in a pane \(1\)/);
+	assert.match(listed, /Not in a block \(1\)/);
 	assert.doesNotMatch(listed, /Looking for live Sessions/);
 });
 

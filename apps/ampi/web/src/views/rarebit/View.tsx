@@ -156,7 +156,7 @@ export function RarebitView({ host, threadId, entry }: { host: string; threadId:
 		revealed.current = want.seq;
 		set({ window: Math.max(60, filtered.length - index) });
 		place(entry, READING_LINE);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		// Runs on each reveal request, new value and Hide/Show; it reads the other values as of that run.
 	}, [want?.seq, value, state.hide]);
 	const ask = async () => {
 		const current = rarebitState(host, threadId).get();
@@ -190,7 +190,7 @@ export function RarebitView({ host, threadId, entry }: { host: string; threadId:
 			{stale && value && <div className="rb-error" role="status">Last local copy · Host may be away. Reconnect the Host to see new messages.</div>}
 			{failure && <div className="rb-error" role="alert">Rarebit: {failure} The panel retries when the Session changes.</div>}
 		</header>
-		<div className="rb-scroll quiet-scroll" ref={scroller} onScroll={() => { keepPlace.onScroll(); if (tail) pinned.current = false; updateSteps(); }}>
+		<div className="rb-scroll quiet-scroll" data-scrollable ref={scroller} onScroll={() => { keepPlace.onScroll(); if (tail) pinned.current = false; updateSteps(); }}>
 			{!value && !failure ? <p className="rb-state" role="status">Reading the Session…</p> : !count && !failure ? <p className="rb-state">No Rarebits yet. Human messages and agent prose appear here; tool traffic stays in the transcript.</p> : null}
 			{entry && value && !value.items.some((i) => i.id === entry) && <p className="rb-state" data-why={value.around?.id === entry ? value.around.found : "page"}>{
 				around === entry && value.around?.id !== entry ? "Loading the linked message's page…"

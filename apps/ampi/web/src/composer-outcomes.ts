@@ -1,4 +1,5 @@
 import type { Outcome } from "./composer-drafts.ts";
+import { PI_TARGET } from "./host-kinds.ts";
 
 type Failure = { code?: string; message: string };
 
@@ -41,6 +42,6 @@ export function sendOutcome(error: Failure, hostLabel: string, pane = false): Ou
 	const text = `${hostLabel} did not answer. Your message is back in the composer.`;
 	// `pane`: the Host does not deduplicate request keys (PiHost's message route does not forward the requestId), so
 	// no retry is promised exactly once, and the Session's pane is where the owner checks.
-	if (pane) return { uncertain: true, text: `${text} Check the Pi pane before sending again; it may already have arrived.` };
+	if (pane) return { uncertain: true, text: `${text} Check the Pi ${PI_TARGET} before sending again; it may already have arrived.` };
 	return { uncertain: true, text, once: "Send again delivers it once; editing it makes a new message." };
 }

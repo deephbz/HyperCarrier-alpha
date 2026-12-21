@@ -8,7 +8,7 @@ import { projectEntry } from "../src/pi/projection.ts";
 test("the Pi projection clips tool text only beyond 48,000 characters", () => {
 	for (const size of [47_999, 48_000, 48_001]) {
 		const text = "x".repeat(size);
-		const entry = projectEntry({ ref: "result", id: "result", parent: null, t: null, kind: "tool", text });
+		const entry = projectEntry({ ref: "result", id: "result", parent: null, t: null, kind: "tool", name: null, text });
 		assert.ok(entry?.kind === "tool-result");
 		assert.equal(entry.text, text.slice(0, 48_000));
 		assert.equal(entry.truncated, size > 48_000);

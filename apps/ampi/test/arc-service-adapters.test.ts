@@ -1,6 +1,7 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import fs, { statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
@@ -15,6 +16,7 @@ import { automaticSchedule, type ScheduleState } from "../src/arc/service/schedu
 import { createBuilder, fingerprint, type BuilderState, type SourceSnapshot } from "../src/arc/core/index.ts";
 import { piSource } from "../src/arc/service/source.ts";
 import * as verificationModule from "../src/arc/service/source-verification.ts";
+import type { SourceVerificationState } from "../src/arc/service/source-verification.ts";
 import type { ModelInput } from "../src/arc/core/index.ts";
 
 function scratch() { return mkdtempSync(join(tmpdir(), "arc-adapters-")); }
@@ -264,7 +266,9 @@ test("Arc source: a warm append decodes only its suffix and equals a fresh full 
  try { [appended] = await source.scan(); } finally { JSON.parse = parse; DatabaseSync.prototype.prepare = prepare; }
  assert.deepEqual(nodeWrites, ["entry-2000"], "only the new native entry writes a node row");
  assert.deepEqual(branchWrites, ["entry-2000"], "old active-branch rows are not rewritten");
- assert.deepEqual(decoded, ["entry-2000", "entry-2000"], "only the appended row is decoded by ingestion and suffix projection");
+ // The work bound: no old row is decoded, and the suffix at most once each by ingestion and projection.
+ assert.deepEqual(decoded.filter(id => id !== "entry-2000"), [], "no old native row is decoded");
+ assert.ok(decoded.length > 0 && decoded.length <= 2, `the appended row is decoded ${decoded.length} times`);
  assert.ok(appended);
  const full = piSource({ sessionsDir, storeDir: join(dir, "oracle") });
  const oracle = await full.snapshot("pi:append-session");
@@ -321,7 +325,8 @@ test("Arc source: opaque prefix conditions admit pure appends and refuse an inte
  assert.equal((await source.check(initial)).kind, "history-changed");
 });
 
-test("Arc source: a failed repair-completion save keeps pending state and restart quota", async t => {
+// The restart quota ledger is proven by "a failed reconciliation retains the pre-read reservation across restart".
+test("Arc source: a failed repair-completion save keeps pending state", async t => {
  const dir = scratch(); t.after(() => rmSync(dir, { recursive: true, force: true }));
  const sessionsDir = join(dir, "sessions"); mkdirSync(sessionsDir);
  const file = join(sessionsDir, "repair.jsonl");
@@ -487,4 +492,133 @@ test("Arc source: published selection and usage stay on the original branch; int
  assert.equal((await source.check(snap)).kind, "history-changed");
  const [a,b] = await Promise.all([source.snapshot(snap.session), source.snapshot(snap.session)]); assert.equal(a.sourceVersion, b.sourceVersion);
  rmSync(file); assert.equal((await source.check(snap)).kind, "unavailable");
+});
+
+// One synthetic Session for the warm-scan and verification-budget tests. Its header is longer than the
+// reader's head sample, and its body is larger than the 4 KiB head plus the 64 KiB tail samples.
+const nativeAt = "2026-01-01T00:00:00.000Z";
+function nativeSession(t: { after(fn: () => unknown): void }, count = 60) {
+ const dir = scratch(); t.after(() => rmSync(dir, { recursive: true, force: true }));
+ const sessionsDir = join(dir, "sessions"); mkdirSync(sessionsDir);
+ const file = join(sessionsDir, "native.jsonl");
+ const rows: Record<string, any>[] = [{ type: "session", id: "native-proof", timestamp: nativeAt, cwd: "/synthetic/project", padding: "h".repeat(256), version: 3 }];
+ for (let n = 0; n < count; n++) rows.push({ type: "message", id: `history-${n}`, parentId: n ? `history-${n - 1}` : null, timestamp: nativeAt,
+  message: n % 10 === 5 ? { role: "user", content: `STALE synthetic owner evidence ${n}.` } : { role: "toolResult", toolCallId: `tool-${n}`, content: [{ type: "text", text: "x".repeat(2048) }] } });
+ const write = () => writeFileSync(file, rows.map(row => JSON.stringify(row)).join("\n") + "\n"); write();
+ const append = () => {
+  const row = { type: "message", id: `suffix-${rows.length}`, parentId: rows.at(-1)!.id, timestamp: nativeAt, message: { role: "toolResult", toolCallId: "suffix-tool", content: [{ type: "text", text: "Small append." }] } };
+  rows.push(row); appendFileSync(file, JSON.stringify(row) + "\n");
+ };
+ let oracle = 0;
+ const replay = () => piSource({ sessionsDir, storeDir: join(dir, `oracle-${oracle++}`) }).snapshot("pi:native-proof");
+ return { dir, sessionsDir, file, rows, write, append, replay };
+}
+function published(snapshot: SourceSnapshot) {
+ const { session, selector, sourceVersion, fingerprint, items, entries } = snapshot;
+ return { session, selector, sourceVersion, fingerprint, items, entries };
+}
+// Counts bytes that fs.readSync returns from native Session files under dir.
+function sessionReadMeter(dir: string) {
+ const open = fs.openSync, read = fs.readSync, close = fs.closeSync;
+ const descriptors = new Map<number, string>(), reads: { file: string; bytes: number }[] = [];
+ (fs as any).openSync = (...args: Parameters<typeof fs.openSync>) => {
+  const fd = open(...args), file = String(args[0]);
+  if (file.startsWith(dir) && file.endsWith(".jsonl")) descriptors.set(fd, file);
+  return fd;
+ };
+ (fs as any).readSync = (...args: any[]) => {
+  const bytes = (read as any)(...args), file = descriptors.get(args[0]);
+  if (file && bytes) reads.push({ file, bytes });
+  return bytes;
+ };
+ (fs as any).closeSync = (fd: number) => { descriptors.delete(fd); return close(fd); };
+ syncBuiltinESMExports();
+ return { bytes: () => reads.reduce((sum, row) => sum + row.bytes, 0), reset: () => { reads.length = 0; },
+  restore() { fs.openSync = open; fs.readSync = read; fs.closeSync = close; syncBuiltinESMExports(); } };
+}
+// A verifying source whose ledger lives in memory, so a test can restart the source on the same ledger.
+function verifiedSource(f: ReturnType<typeof nativeSession>, settings?: { bytesPerMinute: number; intervalMs: number }) {
+ let durable: SourceVerificationState | undefined, time = 1000;
+ const logs: string[] = [];
+ const make = (save = (value: SourceVerificationState) => { durable = structuredClone(value); }) => piSource({ sessionsDir: f.sessionsDir, storeDir: join(f.dir, "verified"), now: () => time,
+  verification: { load: () => structuredClone(durable), save }, ...(settings ? { verificationSettings: () => settings } : {}), log: message => logs.push(message) });
+ const fact = () => durable!.sources[createHash("sha256").update(f.file).digest("hex")]!;
+ const charged = () => durable!.charges.reduce((sum, charge) => sum + charge.bytes, 0);
+ return { make, logs, fact, charged, state: () => durable!, set: (value: SourceVerificationState) => { durable = structuredClone(value); }, now: () => time, time: (value: number) => { time = value; } };
+}
+
+// Contract: arc.md / Source verification: a warm scan checks identity, a head sample and a tail sample.
+test("Arc source: a same-inode truncate and regrow with a changed header replays the changed interior", async t => {
+ const f = nativeSession(t), source = piSource({ sessionsDir: f.sessionsDir, storeDir: join(f.dir, "store") });
+ t.after(() => source.close());
+ await source.scan();
+ const before = statSync(f.file);
+ f.rows[0]!.version = 4;
+ f.rows[26]!.message.content = "FRESH synthetic owner evidence 25.";
+ f.rows.push({ ...f.rows.at(-1)!, id: "regrown", parentId: f.rows.at(-1)!.id });
+ f.write();
+ const after = statSync(f.file);
+ assert.equal(after.ino, before.ino); assert.ok(after.size > before.size, "the rewrite looks like an append by size");
+ const [snapshot] = await source.scan(); assert.ok(snapshot);
+ assert.equal(snapshot.items.find(item => item.id === "history-25")?.text, "FRESH synthetic owner evidence 25.");
+ assert.deepEqual(published(snapshot), published(await f.replay()));
+});
+
+// Contract: arc.md / Source verification: charges survive restart; expired charges release quota.
+test("Arc source: the persisted read ledger bounds the same window after restart, and expired charges release quota", async t => {
+ const f = nativeSession(t), v = verifiedSource(f), source = v.make();
+ await source.scan(); f.append(); await source.scan(); v.time(1_900_000);
+ const charged = structuredClone(v.state());
+ // The default cap is 64,000,000 bytes per minute. Spend all but 100 bytes of the current window.
+ charged.charges.push({ id: "synthetic-used-budget", at: v.now(), bytes: 63_999_900 });
+ await source.close(); v.set(charged);
+ const restarted = v.make(); t.after(() => restarted.close());
+ await restarted.scan();
+ const meter = sessionReadMeter(f.dir); t.after(() => meter.restore());
+ for (let step = 0; step < 4; step++) await restarted.verifyStep();
+ assert.ok(meter.bytes() > 0 && meter.bytes() <= 100, `the restarted source read ${meter.bytes()} bytes with 100 available`);
+ meter.reset(); v.time(v.now() + 60_001); await restarted.verifyStep();
+ assert.ok(meter.bytes() > 100, "expired charges release quota");
+});
+
+// Contract: arc.md / Source verification: only a complete proof advances verification age; the service log
+// reports overdue verification once per interval.
+test("Arc source: a partial proof keeps its verification age and logs overdue once per interval", async t => {
+ const f = nativeSession(t), v = verifiedSource(f, { bytesPerMinute: 100, intervalMs: 1_800_000 }), source = v.make();
+ t.after(() => source.close());
+ await source.scan(); const verifiedAt = v.fact().verifiedAt; assert.ok(v.fact().verifiedVersion);
+ f.append(); await source.scan(); v.time(1_900_000);
+ for (let step = 0; step < 4; step++) await source.verifyStep();
+ v.time(v.now() + 60_001);
+ for (let step = 0; step < 4; step++) await source.verifyStep();
+ assert.equal(v.fact().verifiedAt, verifiedAt, "a partial proof cannot reset verification age");
+ const overdue = v.logs.filter(message => message.includes("pi:native-proof"));
+ assert.equal(overdue.length, 1, `one overdue notice per interval: ${JSON.stringify(overdue)}`);
+ assert.match(overdue[0]!, /age/i); assert.match(overdue[0]!, /bytes|pending/i);
+});
+
+// Contract: arc.md / Source verification: the reservation is durable before the read; an unknown outcome stays charged.
+test("Arc source: a failed reconciliation retains the pre-read reservation across restart", async t => {
+ const f = nativeSession(t), cap = 8192, v = verifiedSource(f, { bytesPerMinute: cap, intervalMs: 1000 });
+ let meter: ReturnType<typeof sessionReadMeter> | undefined, fail = false, reservedBeforeRead = false;
+ const save = (state: SourceVerificationState) => {
+  if (fail && meter!.bytes() > 0) throw new Error("Synthetic crash after the read, before reconciliation");
+  v.set(state);
+  if (fail && state.charges.some(charge => charge.bytes > 0)) reservedBeforeRead = true;
+ };
+ const source = v.make(save); t.after(() => source.close());
+ await source.scan(); f.append(); await source.scan(); v.time(5000);
+ meter = sessionReadMeter(f.dir); t.after(() => meter!.restore()); fail = true;
+ await source.verifyStep().catch(() => {});
+ assert.ok(meter.bytes() > 0, "the injected crash follows a real native read");
+ assert.equal(reservedBeforeRead, true, "quota is durably reserved before the read");
+ const charged = v.charged();
+ assert.ok(charged >= meter.bytes() && charged <= cap, "an unknown read outcome keeps its whole reservation");
+ await source.close(); meter.reset(); fail = false;
+ const restarted = v.make(); t.after(() => restarted.close());
+ // Reconstruction may do its explicit baseline read. Meter only the periodic step.
+ await restarted.scan(); meter.reset();
+ await restarted.verifyStep();
+ assert.ok(charged + meter.bytes() <= cap, "a restart cannot spend the reserved bytes twice");
+ assert.ok(v.charged() >= charged);
 });

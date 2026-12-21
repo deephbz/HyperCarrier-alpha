@@ -424,3 +424,47 @@ for (const [engine, type, path] of ENGINES) {
 		assert.ok(view.lanesInView.length >= view.want, `${view.lanesInView.length} of ${view.want} lanes fill the screen`);
 	});
 }
+
+// Below the phone breakpoint CSS alone gives the layout: App sets its layout classes only after the media query's change
+// event, so every combination of them must leave one full-width main column (UI-4; the v0.1.23 grid fix was one case).
+const APP_CLASSES = ["has-panel", "panel-overlay", "sidebar-hidden", "side-overlay"] as const;
+for (const [engine, type, path] of ENGINES) {
+	test(`phone layout ${engine}: below the breakpoint the main column does not depend on a class App sets`, { skip: engineSkip(engine) }, async (t) => {
+		const page = await open(t, engine, type, path(), { route: SESSION });
+		await page.keyboard.press("Meta+KeyL");
+		await page.waitForFunction(() => document.querySelector(".app")!.classList.contains("has-panel"));
+		for (const width of [601, 600]) {
+			// The sample is taken in the resize event, in the frame it paints. At 601 px App has already rendered the overlay
+			// panel (its resize handler renders synchronously); at 600 px the media query's change event has not run yet, so
+			// the sample is the layout CSS gives with the desktop classes. The sample is a record, so a 0 px column fails
+			// with its value instead of reading as "not yet", and a resize event that never fires fails with its own message.
+			const before = await page.evaluate(() => {
+				const w = window as unknown as { __atResize?: { width: number; main: number } };
+				w.__atResize = undefined;
+				addEventListener("resize", () => { w.__atResize = { width: innerWidth, main: Math.round(document.querySelector(".main-slot")!.getBoundingClientRect().width) }; }, { once: true });
+				return innerWidth;
+			});
+			assert.notEqual(before, width, `the window is not already ${width} px wide, so setting it fires a resize event`);
+			await page.setViewportSize({ width, height: 900 });
+			const sample = await page.waitForFunction(() => (window as unknown as { __atResize?: { width: number; main: number } }).__atResize, undefined, { timeout: 5000 })
+				.then((h) => h.jsonValue() as Promise<{ width: number; main: number }>, () => assert.fail(`no resize event fired within 5 s of resizing ${before} -> ${width} px`));
+			assert.equal(sample.width, width, "the sample is of the new width");
+			assert.ok(sample.main > 0, `at the resize to ${width} px the main column is laid out (${sample.main} px)`);
+		}
+		await page.waitForFunction(() => document.querySelector(".app")!.classList.contains("side-overlay"));
+		await settled(page);
+		// Every combination, applied and measured in one task, so no render of App's own classes runs in between.
+		const widths = await page.evaluate((names) => {
+			const app = document.querySelector<HTMLElement>(".app")!, saved = app.className, out: Record<string, number> = {};
+			const width = () => Math.round(document.querySelector(".main-slot")!.getBoundingClientRect().width);
+			for (let mask = 0; mask < 1 << names.length; mask++) {
+				for (const [i, name] of names.entries()) app.classList.toggle(name, Boolean(mask & (1 << i)));
+				out[names.filter((_, i) => mask & (1 << i)).join(" ") || "none"] = width();
+			}
+			app.className = saved;
+			return out;
+		}, APP_CLASSES);
+		const full = Object.fromEntries(Object.keys(widths).map((key) => [key, 600]));
+		assert.deepEqual(widths, full, "at 600 px the main column is the full width for every combination of App's classes");
+	});
+}

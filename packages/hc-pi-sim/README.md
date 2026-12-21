@@ -169,6 +169,23 @@ uses fast-check and reports the shrunk counterexample plus replay seed/path.
 `assertEntriesPreserved(before, after)` checks finalized Session entry identity
 and content independently of Pi's reducers.
 
+## Agent surface goldens
+
+The agent surface is what an extension shows the model: tool names,
+descriptions and schemas, system prompt lines, and injected or rewritten
+messages. `captureAgentSurface(world, {baseline, normalize})` reads it from
+the recorded anthropic-family requests. It lists each extension tool with the
+request indexes that offered it, the system lines absent from the baseline,
+and per request the messages added since the previous request (`rewritten`
+marks a history rewrite such as compaction). `captureSurfaceBaseline()` opens
+a world with no extension and returns the lines and tools to subtract. Run it
+before your world, because only one world can be open.
+
+`assertSurfaceGolden(surface, path)` compares the surface with a JSON file.
+Call it after `world.close()`, because an open world refuses host writes.
+`HC_PI_SIM_UPDATE_GOLDEN=1` rewrites the file; review the diff before you
+commit. Under `CI` the update is refused.
+
 ## Host-I/O latency injection
 
 ```js

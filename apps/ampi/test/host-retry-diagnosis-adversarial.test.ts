@@ -5,7 +5,6 @@ import { test } from "node:test";
 import { ENGINES, open } from "./resize-edges-fixture.ts";
 import { engineSkip } from "./engines.ts";
 import type { WebSocketRoute } from "playwright";
-// @ts-ignore: browser fixture adapter is plain ESM.
 import { routeFixture } from "../scripts/ux/fixtures.mjs";
 
 for (const [engine, type, path] of ENGINES) {

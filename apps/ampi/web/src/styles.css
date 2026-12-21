@@ -296,7 +296,8 @@ html[data-input="keyboard"] .resize-edge:focus::after { left: 2px; width: 4px; b
 	/* A drawer opens over the page and changes nothing under it: the header keeps ☰'s reserve while a drawer is open. */
 	.main-slot > .main > :first-child { padding-left: var(--reveal-reserve); }
 	/* CSS alone gives the phone one main column. App marks the drawer state only after the media query's change event,
-	   so the desktop panel grid must not apply in between: it would leave the main pane 0 px wide for those frames. */
+	   so the desktop panel grid must not apply in between: it would leave the main pane 0 px wide for those frames. No
+	   rule here may need a class App sets for a valid layout; phone-layout.test.ts checks every combination. */
 	.app, .app.has-panel:not(.panel-overlay) { grid-template-columns: 0px minmax(0, 1fr) 0px; }
 	/* One drawer layer for both sides and the drag sheet: each covers the full height, above the main pane. The main pane
 	   is its own stacking context, so no z-index inside it (the Session header, the sticky prompt header) rises above a
@@ -677,7 +678,11 @@ html[data-input="keyboard"] .resize-edge:focus::after { left: 2px; width: 4px; b
 @media (hover: none) { .pin-row .pin-x { display: block; } .pin-row .sub { display: none; } }
 @media (pointer: coarse) { .pin-row .pin-x { min-width: 32px; } }
 .pin-row.gone .title, .pin-row.gone .sub { color: var(--text-3); }
-@media (hover: none) { .pin-row.gone .sub { display: inline; } }
+/* A gone row links nowhere: Find and × always show beside its "Not found" note, which yields its width to the title
+   first; the row itself is a keyboard row that runs Find. */
+.pin-row.gone .pin-x { display: block; }
+.pin-row.gone .title { flex: 0 1 auto; }
+.pin-row.gone .sub { display: inline; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* A Session listed on several Host routes: one link per Host under the title; AmPi never picks one silently. */
 .pin-row.choice { flex-wrap: wrap; }
 .pin-hosts { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 2px 10px; padding-left: 22px; font-size: 0.92em; }

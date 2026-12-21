@@ -2,11 +2,9 @@
 // text corpus. Fleet reads FTS; in-Session find scans one native entry at a time.
 import type { SearchHit, SearchResult, FindWindow, FindAsk } from "../shared/search.ts";
 import type { DatabaseSync } from "node:sqlite";
-// @ts-ignore shared reader is plain ESM
 import { openPiSessionRange } from "../../../trace-analytics/src/sources/transcript-range.mjs";
-// @ts-ignore shared native extraction is plain ESM
-import { mirrorEntryText } from "../../../trace-analytics/src/sources/transcript.mjs";
-import { derivedVersion, indexFile, type Source } from "./working-set-types.ts";
+import { mirrorEntryText, type PiNativeLine } from "../../../trace-analytics/src/sources/transcript.mjs";
+import { BUSY_MS, derivedVersion, indexFile, type Source } from "./working-set-types.ts";
 import type { PiReaderEntry } from "./views/types.ts";
 
 export const PROSE_KINDS = ["human", "assistant", "compaction"] as const;
@@ -80,7 +78,7 @@ function proseText(e: PiReaderEntry): string {
  return e.kind === "compaction" ? e.summary ?? "" : (e.blocks ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n");
 }
 /** One entry's Find match for a lower-case query: prose first, so a prose hit shows prose context. */
-export function matchEntry(native: unknown, entry: PiReaderEntry, q: string): { snippet: string; prose: boolean } | undefined {
+export function matchEntry(native: PiNativeLine, entry: PiReaderEntry, q: string): { snippet: string; prose: boolean } | undefined {
  const cut = (text: string, at: number) => text.slice(Math.max(0, at - 80), at + q.length + 160);
  const prose = proseText(entry), p = prose.toLowerCase().indexOf(q);
  if (p >= 0) return { snippet: cut(prose, p), prose: true };
@@ -182,14 +180,14 @@ export function findCollector(ask: FindAsk) {
 }
 /** Finds `query` in the Session's branch: one scan, one window per scope (findCollector). */
 export function findInSession(source: Source, query: string, version: string, ask: FindAsk = {}): SearchResult {
- const q = queryText(query).toLowerCase(), reader = openPiSessionRange(source.file, { host: source.host, indexPath: indexFile(source) });
+ const q = queryText(query).toLowerCase(), reader = openPiSessionRange(source.file, { host: source.host, indexPath: indexFile(source), timeout: BUSY_MS });
  try {
   const info = reader.info();
   if (derivedVersion(info.version) !== version) throw new Error("Session changed. Retry Find on the current copy.");
   const found = findCollector(ask);
-  reader.visit(({ native, entry }: { native: unknown; entry: PiReaderEntry }) => {
+  reader.visit(({ native, entry }) => {
    const hit = matchEntry(native, entry, q);
-   found.visit(entry, hit && { entry: entry.id, threadId: reader.session().id, ref: entry.ref, snippet: hit.snippet, kind: entry.kind, version, prose: hit.prose });
+   found.visit(entry, hit && { entry: entry.id, threadId: reader.session()!.id, ref: entry.ref, snippet: hit.snippet, kind: entry.kind, version, prose: hit.prose });
   });
   return { ...found.close(), scope: FIND_SCOPE, asOf: Date.now(), invalidLines: info.invalidLines };
  } finally { reader.close(); }

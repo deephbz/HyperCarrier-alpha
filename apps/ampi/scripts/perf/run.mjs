@@ -447,8 +447,8 @@ async function fixtureCommand(args) {
 	else if (id === "owner") {
 		const from = args.from ?? "/tmp/ampi-startup-port-home-final";
 		if (!existsSync(join(from, "hub.json"))) throw new Error(`No AmPi home at ${from}`);
-		log("freezing the owner fixture: Session roots, home, Herdr replay");
-		makeOwnerFixture({ from, log });
+		log("freezing the owner fixture: Session roots, home, carrier replay");
+		await makeOwnerFixture({ from, log });
 	} else throw new Error("usage: perf fixture owner [--from HOME] | synthetic");
 	// Warm fill: one cold index on this checkout, then its home becomes the fixture's warm home.
 	const runDir = join(fixtureDir(id), "fill");

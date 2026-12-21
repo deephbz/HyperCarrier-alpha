@@ -65,7 +65,7 @@ export interface ThreadSurface {
 	header?: ComponentType<ThreadHeaderProps>;
 	/** More menu items while the thread is live. */
 	menuItems?: ComponentType<ThreadHeaderProps>;
-	/** Default: CloseAgentDialog (Herdr closes the pane). */
+	/** Default: CloseAgentDialog (the carrier closes the pane). */
 	closeDialog?: ComponentType<CloseDialogProps>;
 	/** Set: the title field is editable and a blur saves it. */
 	rename?: (host: string, threadId: string, title: string) => void;

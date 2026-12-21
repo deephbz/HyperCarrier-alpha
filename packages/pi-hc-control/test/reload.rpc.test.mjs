@@ -37,10 +37,10 @@ function checkout(root) {
   return dir;
 }
 
-function rpc(root, agentDir) {
+function rpc(root, agentDir, env = {}) {
   const child = spawn(PI, ["--mode", "rpc", "--offline", "--no-session", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-themes"], {
     cwd: root,
-    env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
+    env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0", ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const pending = new Map();
@@ -127,13 +127,15 @@ test("a real Pi runs pulled control code after /hc-control-reload, under a new n
   }
 });
 
-test("a real idle Pi updates itself when AmPi expects the pulled build, and the model sees nothing", { skip: !available && `no ${PI}`, timeout: 120_000 }, async () => {
+test("a real idle Pi updates itself when AmPi expects the pulled build, and the model sees nothing", { skip: !available && `no ${PI}`, timeout: 60_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "hc-update-rpc-"));
   const agentDir = join(root, "agent");
   mkdirSync(agentDir);
   const pkg = checkout(root);
   writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ packages: [pkg] }));
-  const pi = rpc(root, agentDir);
+  // Short timings (quiet 200 ms, stable 50 ms, no jitter) keep every guard on the real path without the 30 s window.
+  // update.test.mjs owns the default timings and each guard.
+  const pi = rpc(root, agentDir, { HC_CONTROL_TEST_MODE: "1", HC_CONTROL_UPDATE_TIMING: "200,50,0" });
   try {
     const dir = join(agentDir, "hc-control");
     const before = await liveStatus(dir, () => true, 30_000);
@@ -148,8 +150,8 @@ test("a real idle Pi updates itself when AmPi expects the pulled build, and the 
     const descriptor = readdirSync(dir).filter((name) => name.endsWith(".json")).map((name) => readDescriptor(join(dir, name))).find((d) => d?.socket);
     const reply = await request(descriptor.socket, { op: "status", expect: expected }, { timeoutMs: 1_000 });
     assert.equal(reply.ok, true);
-    // Quiet window (30 s from load) + jitter (at most 5 s) + stability wait (2 s).
-    const after = await liveStatus(dir, (status) => status.nonce !== before.nonce, 60_000);
+    // Quiet window (200 ms from the last activity) + stability wait (50 ms), then the reload.
+    const after = await liveStatus(dir, (status) => status.nonce !== before.nonce, 15_000);
     assert.ok(after, `a new endpoint answers after the self-update; stderr: ${(() => { try { return readFileSync(join(root, "stderr.txt"), "utf8"); } catch { return ""; } })()}`);
     assert.equal(after.stamp.id, expected.id, "status names the pulled build");
 

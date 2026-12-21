@@ -136,7 +136,8 @@ export function QuoteSelection({onQuote,transcript,draftKey,enabled}: {onQuote:(
    if (event.key === "Escape" && current.current && ownsEscape) {event.preventDefault();event.stopPropagation();cancel();return;}
    if (editing || !enabled || event.key !== "q" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !(event.target instanceof Node) || !root.contains(event.target)) return;
    if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable=true]")) return;
-   // q quotes only a selection whose end is in view, where its note opens.
+   // A live selection quotes only when its end is in view, where its note opens. With a collapsed selection (DOM
+   // replacement collapses it too), q quotes the last pick, as a pinned note when that pick is out of view.
    const now = selected(root);
    const next = now ? (now.shown ? now.pick : undefined) : window.getSelection()?.isCollapsed ? current.current : undefined;
    if (!next) return;

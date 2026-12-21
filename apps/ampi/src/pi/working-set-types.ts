@@ -6,13 +6,22 @@ import type { FindAsk } from "../shared/search.ts";
 /**
  * Bump when the entry index changes; every Session then rebuilds its entries.
  * 10: tool-args previews lose the 2000-char command and 220-char path cuts (boundToolArgs is the only bound).
+ * 11: entries carry the usage Pi's Session total counts beyond assistant messages (derive-worker withPiUsage).
+ * 12: entry positions are source depth (reader version 3), and a derive appends only onto the index version it last derived.
  * 9 is the durable line's number for its own shapes; main skips it so the two lines never share a number.
  */
-export const DERIVATION_VERSION = 10;
-export const derivedVersion = (source: string) => `${DERIVATION_VERSION}:${source}`;
-export const sameIndex = (version: string) => version.startsWith(`${DERIVATION_VERSION}:`);
+export const DERIVATION_VERSION = 12;
+/** The trace-analytics transcript-range reader version (its `VERSION`) that the pinned submodule commit carries. */
+// AmPi states the reader it requires; importing the reader's own VERSION would compare the reader with itself.
+export const READER_VERSION = 3;
+/** A null source version (an index never refreshed) yields a version that matches no derived one. */
+export const derivedVersion = (source: string | null) => `${DERIVATION_VERSION}:${source}`;
+/** A saved head is served only when this derivation wrote it through this reader version. */
+export const sameIndex = (version: string) => version.startsWith(`${DERIVATION_VERSION}:${READER_VERSION}:`);
 /** Bump when `derive` adds or changes a Session summary field; unchanged Sessions then re-derive without an index rebuild. */
 export const SUMMARY_VERSION = 6;
+/** Worker connections wait out another connection's lock this long instead of failing with SQLITE_BUSY. */
+export const BUSY_MS = 5000;
 export const WINDOW_ENTRIES = 400;
 /** UTF-8 bytes in one page of a full projected entry. */
 export const ENTRY_PAGE_BYTES = 64 * 1024;

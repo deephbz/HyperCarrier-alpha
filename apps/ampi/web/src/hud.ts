@@ -22,7 +22,7 @@ function join(parts: HudSpan[][]): HudSpan[] {
 export function hudView(s: ThreadSummary): HudView {
 	const session: HudSpan[][] = [];
 	if (s.cwd) session.push([{ text: displayCwd(s.cwd), tone: "dim" }]);
-	// hc-hud hides team.member under a multiplexer; a Session in a Herdr pane runs under one.
+	// hc-hud hides team.member under a multiplexer; a Session in a carrier pane runs under one.
 	if (s.team && !s.location?.pane) session.push([{ text: s.title === s.team.teamId ? s.team.role : `${s.team.teamId}/${s.team.role}` }]);
 
 	const limit = s.workingBudget ?? s.contextWindow;

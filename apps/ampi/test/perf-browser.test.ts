@@ -2,7 +2,6 @@ import "./bound.ts";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-// @ts-expect-error: a plain ESM script without types
 import { clockOffset, prepareTrace, scrubText } from "../scripts/perf/browser.mjs";
 
 const TOKEN = "c".repeat(64);

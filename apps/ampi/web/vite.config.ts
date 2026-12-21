@@ -1,6 +1,5 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-// @ts-ignore: a plain ESM script without types
 import { webInputsPlugin } from "../scripts/web-inputs.mjs";
 
 const DEV_HUB = "127.0.0.1:7878";

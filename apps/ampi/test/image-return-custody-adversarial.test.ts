@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { ENGINES, open } from "./resize-edges-fixture.ts";
 import { engineSkip } from "./engines.ts";
 import type { WebSocketRoute } from "playwright";
-// @ts-ignore: browser fixture adapter is plain ESM.
 import { routeFixture } from "../scripts/ux/fixtures.mjs";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");

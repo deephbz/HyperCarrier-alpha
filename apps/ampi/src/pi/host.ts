@@ -1,6 +1,6 @@
 // PiHost: the hub's link to one Host that runs Pi coding-agent Sessions (D15 stage 1, docs/pi-backend.md).
 // It speaks the same frames as a node link, but serves them here, on the desktop, from local copies: the remote agent
-// only ships Session bytes, Herdr layout and status, and carries actions. Reads never cross SSH; writes go to the
+// only ships Session bytes, carrier layout and status, and carries actions. Reads never cross SSH; writes go to the
 // named Host only. Transcripts are parsed by the Session reader (trace-analytics), never by this file.
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -17,7 +17,7 @@ import { diffRevisions, type JsonValue } from "@earendil-works/chord/delta";
 import { negotiating, withStatus } from "../hub/hosts.ts";
 import type { HostBase, HostState, LinkStatus } from "../shared/hosts.ts";
 import type { ClientFrame, ControlSubmission, Every, HostOps, PiQueuedItem, OpHandlers, OpName, OpResult, Ops, Placement, PiHostFrame, PiThreadView, PiTopicValue, ThreadCreated, ThreadRelaunched, ThreadResumed, ThreadsState, ThreadSummary, Topic } from "../shared/protocol.ts";
-import { INDEXING, NOT_FOUND, STALE_VERSION, type ImageLimits } from "../shared/protocol.ts";
+import { INDEXING, NEEDS_INPUT, NOT_FOUND, STALE_VERSION, type ImageLimits } from "../shared/protocol.ts";
 import { admitImages, rejectionLine } from "../shared/image-admission.ts";
 import { controlProtocolSkew, controlSkew, controlStamp, type Stamp, VERSION_SKEW } from "../shared/build.ts";
 import { ackResult, type AgentAck, commandFrame, commandResult, controlSubmissions, defined, isOpRequest, holdMsFor, RELAUNCH_BUDGET_MS, RELAUNCH_MARGIN_MS, relaunchCheck, relaunchResult, submitArgs, threadOf, UUID } from "./host-wire.ts";
@@ -52,7 +52,12 @@ export type PiHostConfig = {
 	/** SSH destination; defaults to `id` (the alias). */
 	target?: string;
 	sshArgs?: string[];
-	herdrSession?: string;
+	/**
+	 * The terminal carrier server the Host agent reaches (remote-agent.cjs `carrierServer`): on Rex a host label, an
+	 * endpoint address, or `local` (default). hub.json entries from before the carrier seam may still hold
+	 * `herdrSession`; it is ignored.
+	 */
+	carrierServer?: string;
 	/**
 	 * Node on a remote Host, run by its login shell. Default `node`. A local Host runs the hub's own Node
 	 * (`process.execPath`) without a shell; `remoteNode` there replaces that executable (tests).
@@ -60,7 +65,7 @@ export type PiHostConfig = {
 	remoteNode?: string;
 	/** Root of local copies. The hub sets it to `pi-cache` in its home when hub.json leaves it out. */
 	cacheDir?: string;
-	/** Extra config for the remote agent (tests: fake herdr, agent dir). */
+	/** Extra config for the remote agent (tests: fake carrier, agent dir). */
 	agentConfig?: Record<string, unknown>;
 	/** Environment for a local agent (tests). */
 	env?: Record<string, string>;
@@ -97,7 +102,7 @@ type RemoteAgent = {
  * switched Session). `dismissed`: the owner cleared it from the composer.
  */
 type QueuedInput = { threadId: string; submission: string; deliverAs: string; state: PiQueuedItem["state"]; at: number; text: string; truncated?: boolean; images?: number; dismissed?: boolean };
-/** One Herdr pane as listed, with or without a Session file. */
+/** One carrier target as listed, with or without a Session file. */
 type RemotePane = { pane: string; workspace?: string; tab?: string; name?: string | null; status?: string | null };
 /**
  * A create from this hub whose Session has no copy yet: Pi writes the file only with the first message, so until then
@@ -112,12 +117,13 @@ type HostIndex = { recorded: Map<string, PiRecordedMember[]>; workspaces: Map<st
 type AgentMessage =
  | ArcFrame
  | { t: "arc.error"; detail: string }
-	| { t: "hello"; host?: string; pid?: number }
+	| { t: "hello"; host?: string; pid?: number; carrier?: boolean; control?: boolean }
 	| { t: "beat" }
 	| { t: "reset"; path: string; offset: number }
 	| { t: "chunk"; path: string; offset: number; data: string; size: number }
 	| { t: "agents"; agents?: RemoteAgent[]; layout?: Layout; panes?: RemotePane[] }
 	| PiTeamsFrame
+	| { t: "alias"; path: string; canonical: string }
 	| { t: "limits"; windows?: Record<string, number>; budget?: ModelLimits["budget"] }
 	| AgentAck;
 /** Copy metadata and compact derived values. Transcript bodies never stay here. */
@@ -130,9 +136,10 @@ type Copy = {
 	cacheHit?: number; preview?: string; lastKnownLive?: boolean; generation: number;
 	/** When its last open thread or view closed. Memory only: after a hub restart the browser's resubscribe marks the row. */ lastOpenAt?: number;
 	refreshing?: Promise<void>; deriving?: boolean; refreshAgain?: boolean; urgent?: boolean; leases: number;
-	/** Copy file mtime at load; orders the cold backlog newest first. */ copiedAt?: number;
 	/** Loaded without a head of this build's derivation, and its first derive has not settled: the row lists by identity only. */ updating?: boolean;
 	eviction?: Promise<void>; evictionCancelled?: boolean; readError?: string; sourceMissing?: boolean;
+	/** The agent named this path a second spelling of another copy's file (`alias`): the copy is a duplicate, and eviction drops it. */ alias?: string;
+	/** Why the alias copy stays (#aliasHold), as last logged. */ aliasKept?: string;
 	/** Reads stay behind the derive Worker after a reopen (a cache fault); `staleRetry` and `staleDelay` back off refused publish reads. */
 	cacheFault?: boolean; staleRetry?: ReturnType<typeof setTimeout>; staleDelay?: number;
 	/** The copy's host inputs (#hostInputs) at its last publish; a frame that leaves them equal marks nothing. */ hostKey?: string;
@@ -294,6 +301,8 @@ export class PiHost extends EventEmitter {
 	/** thread.relaunch in flight by requestId, and the threads it relaunches (ThreadSummary.relaunching). */
 	#relaunches = new Map<string, Promise<ThreadRelaunched>>();
 	#relaunching = new Set<string>();
+	/** Paths that an alias copy names as its canonical copy: their derive lets the alias leave (#aliasHold). */
+	#aliasTargets = new Set<string>();
 	#views = new Map<string, HostedView>(PI_VIEWS.map((v) => [v.name, v]));
 	#forcedViews = new Set<string>();
 	/** What views may see of this Host (views/types.ts). */
@@ -317,10 +326,10 @@ export class PiHost extends EventEmitter {
 		command: (cmd, timeoutMs) => this.#command(cmd, timeoutMs),
 		ask: (req) => ask(req, this.config.askCommand),
 		model: (purpose, override) => resolveHelperModel(purpose, override, this.config.askCommand?.length ? undefined : piModelRegistry),
-		invalidate: (view) => {
+		invalidate: (view, rows = true) => {
 			this.#forcedViews.add(view);
-			// The threads rows carry each view's summarize fields.
-			if (this.#views.get(view)?.summarize) this.#hostChanged = true;
+			// The threads rows carry each view's summarize fields; a change they cannot read leaves the rows alone.
+			if (rows && this.#views.get(view)?.summarize) this.#hostChanged = true;
 			this.#schedulePublish();
 		},
 	};
@@ -361,7 +370,7 @@ export class PiHost extends EventEmitter {
 			const { WorkingSet } = await spanAsync("import-working-set", "startup", () => import("./working-set.ts"));
 			await mkdir(this.cacheDir, { recursive: true, mode: 0o700 });
 			this.#store = new WorkingSet(this.config.id, this.cacheDir);
-   this.#viewContext.arc = new ArcReplica({ dir: join(this.cacheDir, "arc-replica"), host: this.config.id, requester: hostname(), changed: () => this.#viewContext.invalidate("arc"), send: command => {
+   this.#viewContext.arc = new ArcReplica({ dir: join(this.cacheDir, "arc-replica"), host: this.config.id, requester: hostname(), changed: (rows) => this.#viewContext.invalidate("arc", rows), send: command => {
     if (!this.#child?.stdin?.writable || this.state.status !== "connected") return false;
     this.#child.stdin.write(JSON.stringify(command) + "\n"); return true;
    } });
@@ -398,7 +407,10 @@ export class PiHost extends EventEmitter {
 			this.#connect();
 			const started = Date.now();
 			span("refresh-all", "startup", () => {
-				const backlog = [...this.#copies.values()].sort((a, b) => (b.copiedAt ?? 0) - (a.copiedAt ?? 0));
+				// Newest Session activity first: the row's `updatedAt`, the value every Session list orders by. Without a
+				// timestamp in the copy it is the copy file's mtime (identityOf); a copy without a Pi header has 0 and goes
+				// last, since it lists no row. Ties keep index order.
+				const backlog = [...this.#copies.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 				// A Session open in a browser before this pass re-derives with the live ones, ahead of the cold backlog.
 				void Promise.allSettled(backlog.map((copy) => this.#refresh(copy, this.#isLive(copy) || this.#held(copy)))).then(() => this.#updated("refresh", started));
 			}, { copies: this.#copies.size });
@@ -544,14 +556,13 @@ export class PiHost extends EventEmitter {
    const read = reads[i];
    if (!read) continue;
    const copy = this.#newCopy(path, join(this.cacheDir, basename(meta.file)), read.end);
-   copy.copiedAt = read.copiedAt;
    copy.closedAt = meta.closedAt; copy.lastKnownLive = meta.lastKnownLive;
    if (read.saved) { this.#applyDerived(copy, read.saved); continue; }
    // A copy without a Pi header does not list, but it counts in the progress until its derive settles.
    copy.updating = true; this.#upgrade.total++;
    if (read.identity) {
     copy.session = read.identity; copy.updatedAt = read.identity.updated ?? read.copiedAt;
-    this.#byThread.set(read.identity.id, copy);
+    this.#own(read.identity.id, copy);
    }
   }
   this.#publishUpgrade();
@@ -606,12 +617,37 @@ export class PiHost extends EventEmitter {
 	#source(copy: Copy): CopySource { return { host: this.config.id, cacheDir: this.cacheDir, path: copy.path, file: copy.file }; }
 
  #applyDerived(copy: Copy, data: Derived): void {
-  if (copy.session && copy.session.id !== data.session.id) this.#byThread.delete(copy.session.id);
+  if (copy.session && copy.session.id !== data.session.id) this.#disown(copy);
   const { title: _title, ...identity } = data.session;
   copy.data = data; copy.session = identity; copy.updatedAt = data.session.updated ?? 0;
   this.#settleUpgrade(copy);
   copy.cost = data.cost; copy.priced = data.priced; copy.model = data.model; copy.budgetOverride = data.budgetOverride; copy.contextTokens = data.contextTokens; copy.cacheHit = data.cacheHit; copy.preview = data.preview;
-  this.#byThread.set(data.session.id, copy);
+  this.#own(data.session.id, copy);
+  if (copy.alias || this.#aliasTargets.has(copy.path)) void this.#evictExpired();
+ }
+
+ /**
+  * One Session ID, one row. Two copies can carry one Session ID: one file under two paths (a symlinked agent dir; an
+  * older agent did not compare paths by realpath), or a copied file. The live copy owns the row; among copies that are
+  * all live or all not live, the latest to derive owns it.
+  */
+ #own(id: string, copy: Copy): void {
+  const owner = this.#byThread.get(id);
+  if (owner && owner !== copy && this.#copies.get(owner.path) === owner && this.#isLive(owner) && !this.#isLive(copy)) return;
+  this.#byThread.set(id, copy);
+ }
+
+ /** A copy that leaves its Session ID hands the row to another copy of that ID, a live one first. */
+ #disown(copy: Copy): void {
+  const id = copy.session?.id;
+  if (!id || this.#byThread.get(id) !== copy) return;
+  this.#byThread.delete(id);
+  let next: Copy | undefined;
+  for (const other of this.#copies.values()) {
+   if (other === copy || other.session?.id !== id) continue;
+   if (!next || (this.#isLive(other) && !this.#isLive(next))) next = other;
+  }
+  if (next) this.#byThread.set(id, next);
  }
 
  /** Ends a copy's identity-only listing: its first derive committed a head, or settled without one. */
@@ -760,7 +796,16 @@ export class PiHost extends EventEmitter {
   if (this.#stopped) return;
   for (const copy of this.#copies.values()) {
    const activity = Math.max(copy.updatedAt, copy.closedAt ?? 0);
-   if (!activity || !copy.data || copy.readError || copy.data.invalidLines || copy.data.bytes !== copy.offset || !this.#livenessKnown || this.state.status !== "connected" && copy.lastKnownLive ||
+   // A duplicate (alias) leaves once derived, whatever its age; a reader of the Session reads the other copy.
+   if (copy.alias) {
+    if (!copy.data || !this.#livenessKnown || copy.leases || copy.refreshing || copy.eviction) continue;
+    const kept = this.#aliasHold(copy);
+    if (kept) {
+     if (kept !== "wait" && copy.aliasKept !== kept) console.error(`pi host ${this.config.id}: alias copy ${copy.path} kept: ${kept}`);
+     copy.aliasKept = kept; continue;
+    }
+   }
+   else if (!activity || !copy.data || copy.readError || copy.data.invalidLines || copy.data.bytes !== copy.offset || !this.#livenessKnown || this.state.status !== "connected" && copy.lastKnownLive ||
        this.#isLive(copy) || this.#held(copy) || copy.leases || copy.refreshing || copy.eviction ||
        this.#inputsAt - activity < this.#inputsWindow) continue;
    if (this.state.status !== "connected") continue;
@@ -770,11 +815,26 @@ export class PiHost extends EventEmitter {
   }
  }
 
+ /**
+  * Why an alias copy stays; undefined when it may leave. The canonical copy must hold the Session at least as fully:
+  * for a gone source the copies are its only record, and the alias copy cannot derive again. `wait`: the canonical
+  * copy has not derived yet, and its derive asks again.
+  */
+ #aliasHold(copy: Copy): string | undefined {
+  const canonical = copy.alias ? this.#copies.get(copy.alias) : undefined;
+  if (!canonical) return "the canonical copy is gone";
+  if (canonical.readError) return `the canonical copy is unreadable (${canonical.readError})`;
+  if (!canonical.data) return "wait";
+  if (canonical.session?.id !== copy.session?.id) return `the canonical copy carries another Session ID (${canonical.session?.id})`;
+  if (canonical.offset < copy.offset) return `the canonical copy holds fewer bytes (${canonical.offset} < ${copy.offset})`;
+  return undefined;
+ }
+
  async #evict(copy: Copy): Promise<void> {
   let removed = false;
   try {
    const bytes = copy.offset, generation = copy.generation;
-   const changed = () => copy.offset !== bytes || copy.generation !== generation || this.#held(copy) || this.#isLive(copy) || copy.leases || copy.refreshing;
+   const changed = () => copy.offset !== bytes || copy.generation !== generation || copy.leases || copy.refreshing || (copy.alias ? Boolean(this.#aliasHold(copy)) : this.#held(copy) || this.#isLive(copy));
    const ack = await this.#command({ t: "forget", path: copy.path, bytes }, 10_000);
    if (this.#stopped || copy.evictionCancelled || changed()) return;
    removed = await this.#store.forget(this.#source(copy), ack.watermark);
@@ -786,8 +846,8 @@ export class PiHost extends EventEmitter {
    this.#copies.delete(copy.path);
    clearTimeout(copy.staleRetry); this.#cacheFault(copy, false);
    if (copy.session) {
-    this.#byThread.delete(copy.session.id);
-    for (const view of this.#views.values()) view.evict?.(this.#viewContext, copy.session.id);
+    this.#disown(copy);
+    if (!this.#byThread.has(copy.session.id)) for (const view of this.#views.values()) view.evict?.(this.#viewContext, copy.session.id);
    }
    for (const suffix of ["", ".index.sqlite", ".index.sqlite-wal", ".index.sqlite-shm"]) rmSync(copy.file + suffix, { force: true });
    // The threads list and Host-wide views lose the copy; no other Session changed.
@@ -818,7 +878,7 @@ export class PiHost extends EventEmitter {
 		this.#set({ attempts: ++this.#attempts }, negotiating(this.state, "transport", ssh ? `Starting the Pi agent over ssh on ${ssh}.` : "Starting the Pi agent."));
 		instant("agent-spawn", { attempt: this.#attempts, kind: this.config.kind });
 		const offsets = Object.fromEntries([...this.#copies].map(([path, c]) => [path, c.offset]));
-		const cfg = Buffer.from(JSON.stringify({ host: this.config.id, arcBundle: this.#arcBundle, arcKnown: this.#viewContext.arc?.known(), offsets, forgotten: this.#store.forgotten(), tailBytes: 0, herdrSession: this.config.herdrSession ?? "default", recentMs: this.#recentMs(), controlProtocol: CONTROL_PROTOCOL, controlStamp: this.#controlExpected, ...agentModules(), ...this.config.agentConfig })).toString("base64");
+		const cfg = Buffer.from(JSON.stringify({ host: this.config.id, arcBundle: this.#arcBundle, arcKnown: this.#viewContext.arc?.known(), offsets, forgotten: this.#store.forgotten(), tailBytes: 0, carrierServer: this.config.carrierServer ?? "local", recentMs: this.#recentMs(), controlProtocol: CONTROL_PROTOCOL, controlStamp: this.#controlExpected, ...agentModules(), ...this.config.agentConfig })).toString("base64");
 		const code = readFileSync(AGENT_SCRIPT).toString("base64");
 		// The command line stays small and fixed: the agent and its config (offsets grow with every copy) arrive as
 		// stdin's first line, under the argument-length limit and out of the Host's process list.
@@ -1004,7 +1064,7 @@ export class PiHost extends EventEmitter {
 				this.#listed = true;
 				this.#logDrift();
 				if (msg.layout) this.#layout = msg.layout;
-				// Without a pane list (Herdr unavailable) absence proves nothing.
+				// Without a pane list (carrier unavailable) absence proves nothing.
 				this.#panes = Array.isArray(msg.panes) ? msg.panes : undefined;
 				this.#livenessKnown = Boolean(this.#panes);
 				let saved = false;
@@ -1013,6 +1073,7 @@ export class PiHost extends EventEmitter {
 					if ((this.#livenessKnown || live) && copy.lastKnownLive !== live) { copy.lastKnownLive = live; saved = true; }
 					if (copy.refreshing && live) this.#promote(copy);
 					if (copy.windowLive !== live) { copy.windowLive = live; this.#store.live(this.#source(copy), live); }
+					if (live && copy.session) this.#own(copy.session.id, copy);
 				}
 				if (saved) this.#saveIndex();
 				this.#reconcileStarting();
@@ -1027,6 +1088,14 @@ export class PiHost extends EventEmitter {
 				this.#teamsFrame = msg;
 				this.#markHostChanges();
 				return;
+			case "alias": {
+				// One Session file, one copy: a second spelling of a copied file leaves, with its index entry and derived data.
+				const copy = this.#copies.get(String(msg.path));
+				const ignored = !copy ? "no copy has that path" : msg.canonical === copy.path ? "it names itself" : !this.#copies.has(msg.canonical) ? "no copy has the canonical path" : undefined;
+				if (ignored) { console.error(`pi host ${this.config.id}: alias ${msg.path} -> ${msg.canonical} ignored: ${ignored}`); return; }
+				copy!.alias = msg.canonical; this.#aliasTargets.add(msg.canonical); void this.#evictExpired();
+				return;
+			}
 			case "limits":
 				this.#limits = { windows: msg.windows ?? {}, budget: msg.budget ?? null };
 				this.#markHostChanges();
@@ -1053,7 +1122,7 @@ export class PiHost extends EventEmitter {
 							code: String(error.code ?? "refused"),
 							...(typeof msg.pane === "string" ? { pane: msg.pane } : {}),
 							...(Array.isArray(error.matches) ? { matches: error.matches.map(String) } : {}),
-							// A refused start: the raw Herdr answer, and the command the owner can type instead.
+							// A refused start: the raw carrier answer, and the command the owner can type instead.
 							...(typeof error.detail === "string" ? { detail: error.detail } : {}),
 							...(typeof error.command === "string" ? { command: error.command } : {}),
 							// A refused relaunch after the stop still says what became of the queue.
@@ -1067,7 +1136,7 @@ export class PiHost extends EventEmitter {
 		}
 	}
 
-	/** Drops a placeholder once its Session's copy exists, or once its pane, after being listed, leaves Herdr. */
+	/** Drops a placeholder once its Session's copy exists, or once its pane, after being listed, leaves the carrier. */
 	#reconcileStarting(): void {
 		let changed = false;
 		for (const s of this.#starting.values()) {
@@ -1174,7 +1243,7 @@ export class PiHost extends EventEmitter {
 		return {
 			// Closed Sessions remain recent for one retention window; crossing its edge hides an unlisted row.
 			recent: !copy.updatedAt || this.#inputsAt - Math.max(copy.updatedAt, copy.closedAt ?? 0) < this.#inputsWindow,
-			agent: agent && { pane: agent.pane, workspace: agent.workspace, workspaceLabel: workspace?.label, tab: agent.tab, tabLabel: tab?.label, title: agent.title, name: agent.name, cwd: agent.cwd, status: agent.status, live: Boolean(agent.pane || agent.control?.live) },
+			agent: agent && { pane: agent.pane, workspace: agent.workspace, workspaceLabel: workspace?.label, tab: agent.tab, tabLabel: tab?.label, paneLabel: agent.name || undefined, title: agent.title, name: agent.name, cwd: agent.cwd, status: agent.status, live: Boolean(agent.pane || agent.control?.live) },
 			control: control && { idle: control.idle, compacting: control.compacting, steer: control.pending?.steer ?? 0, followUp: control.pending?.followUp ?? 0, images: true },
 			team: member && { team: member.team, role: member.role, member: member.member },
 			limits: modelLimits(copy.model, this.#limits, copy.budgetOverride),
@@ -1270,7 +1339,7 @@ export class PiHost extends EventEmitter {
 			...(derived && copy.model ? { model: copy.model } : {}),
 			activity,
 			queued: (control?.steer ?? 0) + (control?.followUp ?? 0),
-			...(blocked ? { attention: [{ source: "Herdr", reason: "needs input" }] } : {}),
+			...(blocked ? { attention: [{ ...NEEDS_INPUT }] } : {}),
 			costUsd: derived ? copy.cost : 0,
 			...(derived ? piSpendFields(copy) : { spend: unreadSpend() }),
 			...(copy.readError ? { lastError: copy.readError } : {}),
@@ -1280,7 +1349,7 @@ export class PiHost extends EventEmitter {
 			...(derived && copy.preview ? { preview: copy.preview } : {}),
 			...(updating ? { updating: true } : {}),
 			ref: session.ref,
-			...(agent?.pane ? { location: defined({ workspace: agent.workspace, workspaceLabel: agent.workspaceLabel, tab: agent.tab, tabLabel: agent.tabLabel, pane: agent.pane }) } : {}),
+			...(agent?.pane ? { location: defined({ workspace: agent.workspace, workspaceLabel: agent.workspaceLabel, tab: agent.tab, tabLabel: agent.tabLabel, pane: agent.pane, paneLabel: agent.paneLabel }) } : {}),
 			// Live means a pane or a control socket runs it; a recent file alone is not.
 			live: Boolean(agent?.live),
 			control: Boolean(control),
@@ -1295,6 +1364,8 @@ export class PiHost extends EventEmitter {
 			const session = copy.data ? this.#viewSession(copy) : undefined;
 			let summary = session ? session.summary : this.#summary(copy);
 			if (!summary) continue;
+			// Another copy of this Session ID owns its row (#own).
+			if (copy.session && this.#byThread.has(copy.session.id) && this.#byThread.get(copy.session.id) !== copy) continue;
 			if (session) for (const view of this.#views.values()) if (view.summarize) summary = { ...summary, ...view.summarize(this.#viewContext, session) };
 			if (this.#relaunching.has(summary.id)) summary = { ...summary, relaunching: true };
 			threads[summary.id] = summary;
@@ -1308,7 +1379,7 @@ export class PiHost extends EventEmitter {
 			const pane = agent?.pane ?? s?.pane;
 			const where = pane ? (this.#panes?.find((p) => p.pane === pane) ?? (agent?.pane ? { pane, workspace: agent.workspace, tab: agent.tab } : undefined)) : undefined;
 			threads[threadId] = this.#unfiledSummary(threadId, s, agent, where);
-			// Herdr's layout lists only panes with a Session file; place the new pane in its tab.
+			// The agents frame's layout lists only panes with a Session file; place the new pane in its tab.
 			if (pane && where?.workspace && where.tab) layout = withPane(layout, where.workspace, where.tab, pane);
 		}
 		// What this list does not know yet (ThreadsState): saved state only, no liveness, an unfinished refresh.
@@ -1338,7 +1409,7 @@ export class PiHost extends EventEmitter {
 			costUsd: 0,
 			preview: s ? "New agent: waiting for its first message" : "Live Session: waiting for its first message",
 			ref: `${this.config.id}/${threadId}`,
-			...(where ? { location: defined({ workspace: where.workspace, workspaceLabel: workspace?.label, tab: where.tab, tabLabel: tab?.label, pane: where.pane }) } : {}),
+			...(where ? { location: defined({ workspace: where.workspace, workspaceLabel: workspace?.label, tab: where.tab, tabLabel: tab?.label, pane: where.pane, paneLabel: where.name || undefined }) } : {}),
 			live: true,
 			control: Boolean(control),
 			// A live control takes images; keys cannot type one.
@@ -1652,7 +1723,7 @@ export class PiHost extends EventEmitter {
 					return this.#noteSubmission(String(args.threadId), deliverAs, text, ackResult(ack));
 				}
 				if (starting) {
-					// No Session file yet: type into the pane this hub asked Herdr for; the Host checks its spawn ledger.
+					// No Session file yet: type into the pane this hub asked the carrier for; the Host checks its spawn ledger.
 					const ack = await this.#command({ t: "submit", pane: starting.pane, expectSession: starting.sessionId, text, deliverAs }, 20_000);
 					return ackResult(ack);
 				}
@@ -1754,7 +1825,7 @@ export class PiHost extends EventEmitter {
 				const running = this.#relaunches.get(requestId);
 				if (running) return running;
 				const { path, copy, agent } = this.#target(threadId);
-				if (!agent.pane) throw Object.assign(new Error("This Session is not in a Herdr pane, so AmPi cannot relaunch it"), { code: "not_in_pane" });
+				if (!agent.pane) throw Object.assign(new Error("This Session is not in a carrier pane, so AmPi cannot relaunch it"), { code: "not_in_pane" });
 				if (!copy) throw Object.assign(new Error("Pi has not written this Session's file yet; relaunch it after its first message"), { code: "no_session_file" });
 				const cmd = { t: "relaunch", requestId, session: path, pane: agent.pane, force: args.force === true, budgetMs: RELAUNCH_BUDGET_MS };
 				if (args.check === true) return relaunchCheck(await this.#command({ ...cmd, check: true }, 20_000));
@@ -1815,7 +1886,7 @@ export class PiHost extends EventEmitter {
 	}
 
 	/**
-	 * Asks Herdr for a new Pi agent whose Session id is the requestId, so the thread id is known before Herdr runs
+	 * Asks the carrier for a new Pi agent whose Session id is the requestId, so the thread id is known before the carrier runs
 	 * anything. Answers at the spawn ack: until Pi writes the Session file, a placeholder makes the thread navigable.
 	 */
 	async #create(args: HostOps["thread.create"]["args"]): Promise<ThreadCreated> {
@@ -1846,7 +1917,7 @@ export class PiHost extends EventEmitter {
 		});
 	}
 
-	/** Resumes a Session that no pane runs: Herdr starts `pi --session <its file>` in a new pane. */
+	/** Resumes a Session that no pane runs: the carrier starts `pi --session <its file>` in a new pane. */
 	async #resume(args: HostOps["thread.resume"]["args"]): Promise<ThreadResumed> {
 		const requestId = String(args.requestId ?? "");
 		if (!UUID.test(requestId)) throw Object.assign(new Error("requestId must be a UUID"), { code: "invalid" });
@@ -1874,14 +1945,14 @@ export class PiHost extends EventEmitter {
 		throw Object.assign(new Error('place must be { beside, direction } or { workspace: "new" }'), { code: "invalid" });
 	}
 
-	/** One spawn on the Host. Herdr may take up to 30 s to start Pi, after the split and rename; never retried here. */
+	/** One spawn on the Host. The carrier may take up to 30 s to start Pi, after the split and rename; never retried here. */
 	async #spawn(cmd: Record<string, unknown>): Promise<AgentAck> {
 		try {
 			return await this.#command(cmd, 60_000);
 		} catch (error) {
 			const { code, pane } = error as { code?: string; pane?: string };
 			if (!pane) throw error;
-			throw Object.assign(new Error(`Herdr made pane ${pane} but did not start Pi in it (${(error as Error).message}); the pane is left open in Herdr`), { code, pane });
+			throw Object.assign(new Error(`The carrier made pane ${pane} but did not start Pi in it (${(error as Error).message}); the pane is left open`), { code, pane });
 		}
 	}
 
@@ -1946,14 +2017,13 @@ export class PiHost extends EventEmitter {
 	}
 
 	/**
-	 * A slash-command frame to the remote agent. The list needs a live control. A command goes to the agent with the
-	 * pane whatever this Host last saw of the control: the agent checks the control and its build again when it
-	 * sends, and with no control types the command into the pane.
+	 * A slash-command frame to the remote agent, whatever this Host last saw of the control. The agent checks the
+	 * control and its build again when it sends: the list needs a live control and is held across a control reload;
+	 * with no control a command is typed into the pane.
 	 */
 	#slash(threadId: string, cmd: Record<string, unknown>, timeoutMs: number): Promise<AgentAck> {
 		const { path, agent } = this.#target(threadId);
 		if (cmd.t === "commands") this.#refuseForeign(agent);
-		if (cmd.t === "commands" && !agent.control?.live) return Promise.reject(Object.assign(new Error("This Session has no live control socket, so AmPi cannot list slash commands; Enter types a command into the Pi pane"), { code: "no_control" }));
 		return this.#command({ ...cmd, session: path, pane: agent.pane, holdMs: holdMsFor(timeoutMs) }, timeoutMs);
 	}
 

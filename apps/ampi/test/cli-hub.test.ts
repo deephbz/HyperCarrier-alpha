@@ -8,7 +8,7 @@ import { tempHome } from "./helpers.ts";
 
 const BIN = join(import.meta.dirname, "..", "bin", "ampi.mjs");
 
-// A Pi-backend hub on a scratch home: no node daemon, and the real herdr is not on PATH.
+// A Pi-backend hub on a scratch home: no node daemon, and no real carrier or Pi on PATH.
 const hubEnv = (home: string): NodeJS.ProcessEnv => ({ HOME: home, AMPI_HOME: home, PI_CODING_AGENT_DIR: join(home, "pi"), AMPI_SELF: "test", PATH: `${dirname(process.execPath)}:/usr/bin:/bin` });
 
 /**

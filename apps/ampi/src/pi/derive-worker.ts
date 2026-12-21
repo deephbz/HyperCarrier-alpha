@@ -4,11 +4,10 @@ import { parentPort } from "node:worker_threads";
 import { setImmediate as yieldLoop } from "node:timers/promises";
 import { selectRarebits, measureRarebits } from "@hypercarrier/rarebit/core";
 import { selectTierB, OWNER_SELECTOR_VERSION } from "./rarebit-selection.ts";
-// @ts-ignore: shared reader is plain ESM.
 import { openPiSessionRange } from "../../../trace-analytics/src/sources/transcript-range.mjs";
 import { indexProse, forgetSearch, forgetSearchBatch, findInSession, backfillSearch } from "./search.ts";
 import { openWorkingSet } from "./working-set-db.ts";
-import { derivedVersion, sameIndex, SUMMARY_VERSION, PROSE_CHARS, MESSAGE_CHARS, TOOL_CHARS, TOOL_ARGS_CHARS, indexFile, type Source, type Derived, type WorkerJob } from "./working-set-types.ts";
+import { BUSY_MS, derivedVersion, READER_VERSION, SUMMARY_VERSION, PROSE_CHARS, MESSAGE_CHARS, TOOL_CHARS, TOOL_ARGS_CHARS, indexFile, type Source, type Derived, type WorkerJob } from "./working-set-types.ts";
 import { projectEntry } from "./projection.ts";
 import { boundToolArgs, clipInjected } from "../shared/entry-shapes.ts";
 import type { ToolArgsPreview } from "../shared/protocol.ts";
@@ -16,6 +15,7 @@ import { OpenCalls } from "../shared/tool-state.ts";
 import type { PiReaderEntry } from "./views/types.ts";
 import type { Kinds, RarebitItem } from "./views/rarebit.ts";
 import { complete, flushTrace, nameThread, nowUs, tracing } from "../trace.ts";
+import { deriveGate } from "./derive-gate.ts";
 
 const kinds = (): Kinds => ({ user: 0, continuation: 0, stop: 0, toolCalls: 0, toolResults: 0, thinking: 0, summary: 0, other: 0 });
 const positive = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
@@ -24,6 +24,22 @@ const costOf = (u: PiReaderEntry["usage"]) => positive(typeof u?.cost === "numbe
 const hasPrice = (u: PiReaderEntry["usage"]) => { const c = typeof u?.cost === "number" ? u.cost : u?.cost?.total; return typeof c === "number" && Number.isFinite(c); };
 const parse = <T,>(x: unknown): T => JSON.parse(String(x));
 const body = (e: PiReaderEntry) => e.blocks?.filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") ?? e.text ?? "";
+
+/**
+ * The entry with the usage that Pi's own Session total counts for it (Pi agent-session getSessionStats): a standalone
+ * `usage` entry (session-format.md UsageEntry, such as a converted durable compaction or a cache warm), a compaction or
+ * branch summary that stores the usage of its summary call, and a tool result that carries usage. The shared reader
+ * (trace-analytics transcript.mjs) projects usage for assistant messages only, so the working set adds the rest here.
+ * An entry that already has usage keeps it.
+ */
+export function withPiUsage(native: any, e: PiReaderEntry): PiReaderEntry {
+ if (e.usage || !native) return e;
+ const u = native.type === "usage" || native.type === "compaction" || native.type === "branch_summary" ? native.usage
+  : native.type === "message" && native.message?.role === "toolResult" ? native.message.usage : undefined;
+ if (!u || typeof u !== "object") return e;
+ const n = (x: unknown) => typeof x === "number" ? x : null;
+ return { ...e, usage: { input: n(u.input), output: n(u.output), cacheRead: n(u.cacheRead), cacheWrite: n(u.cacheWrite), cost: n(u.cost?.total) ?? n(u.cost) } };
+}
 
 // Path and command keys name a tool call's target; a bounded value keeps only them.
 function targetArgs(raw: Record<string, unknown>) {
@@ -184,24 +200,34 @@ function derive(source: Source, reader: any, db: ReturnType<typeof openWorkingSe
 
 /** Test fault `AMPI_FAULT=derive-delay:<ms>`: each derive starts that much later, like a slow backlog under load. */
 const DERIVE_DELAY = Number(/^derive-delay:(\d+)$/.exec(process.env.AMPI_FAULT ?? "")?.[1] ?? 0);
+/** Test fault `AMPI_FAULT=derive-gate` (derive-gate.ts): each derive waits until the test releases it. Worker only. */
+const gate = parentPort ? deriveGate() : undefined;
 
 export async function materialize(source: Source): Promise<Derived | null> {
  if (DERIVE_DELAY) await new Promise((resolve) => setTimeout(resolve, DERIVE_DELAY));
- const started = performance.now(), reader = openPiSessionRange(source.file, { host: source.host, indexPath: indexFile(source) });
+ if (gate) await gate.hold(source.path);
+ const started = performance.now(), reader = openPiSessionRange(source.file, { host: source.host, indexPath: indexFile(source), timeout: BUSY_MS });
  const db = openWorkingSet(source.cacheDir);
  try {
   const previousRow = db.prepare('SELECT data FROM sessions WHERE path=?').get(source.path);
   const previous = previousRow ? parse<Derived>(previousRow.data) : null;
+  // The stored rows describe the index only at the version this Session last derived. An index that committed past it
+  // (a crash between the two commits, or a lost reset) cannot be appended onto: its rows since then are unknown here.
+  const before = derivedVersion(reader.info().version);
   const change = await reader.refresh();
   if (!reader.session()) return null;
+  // A checkout whose trace-analytics is not the pinned commit loads another reader; its versions and positions differ.
+  const loaded = String(change.version).split(":")[0];
+  if (loaded !== String(READER_VERSION)) throw new Error(`The Session index reader is version ${loaded}; this AmPi needs version ${READER_VERSION}. Update apps/trace-analytics to the pinned commit (git submodule update).`);
   const version = derivedVersion(change.version);
   if (previous?.version === version && previous.summaryVersion === SUMMARY_VERSION) return previous;
-  const rebuild = change.reset || !previous || !sameIndex(previous.version);
+  const rebuild = change.reset || previous?.version !== before;
   db.exec('BEGIN IMMEDIATE');
   try {
    if (rebuild) { db.prepare('DELETE FROM entries WHERE path=?').run(source.path); forgetSearch(db, source.path); }
    const put = db.prepare('INSERT OR REPLACE INTO entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
-   reader.visit(({ native, entry: e, position }: { native: any; entry: PiReaderEntry; position: number }) => {
+   reader.visit(({ native, entry, position }: { native: any; entry: PiReaderEntry; position: number }) => {
+    const e = withPiUsage(native, entry);
     indexProse(db, source.path, e);
     const { selection, item } = selectTierB(native, e);
     const occurrence = selection.occurrences[0], chosen = occurrence;
@@ -330,6 +356,7 @@ if (parentPort) {
   }
   if (message.op === "urgent") {
    for (const job of queue) if (job.op === "derive" && job.source.cacheDir === message.cacheDir && job.source.path === message.path) job.urgent = true;
+   gate?.urgent(message.path);
    return;
   }
   if (message.op === "cancel") {

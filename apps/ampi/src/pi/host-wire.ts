@@ -85,7 +85,8 @@ export function relaunchResult(ack: AgentAck): ThreadRelaunched {
 		dropped: Array.isArray(ack.dropped) && ack.dropped.length ? strings(ack.dropped) : undefined,
 		warning: typeof ack.warning === "string" ? ack.warning : undefined,
 		repeat: ack.repeat === true ? true : undefined,
-		startedBy: ack.startedBy === "herdr" || ack.startedBy === "shell" ? ack.startedBy : undefined,
+		// A Host agent from before the carrier seam names the carrier `herdr`.
+		startedBy: ack.startedBy === "carrier" || ack.startedBy === "herdr" ? "carrier" : ack.startedBy === "shell" ? "shell" : undefined,
 	} as const) as ThreadRelaunched;
 }
 

@@ -7,7 +7,6 @@ import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit, type APIResponse, type Browser, type BrowserContextOptions, type BrowserType, type Page } from "playwright";
 import { build } from "vite";
-// @ts-ignore: shared browser discovery is plain ESM.
 import { findChrome } from "../scripts/perf/browser.mjs";
 import { stamp } from "../src/shared/build.ts";
 import { isSessionInScope, SESSION_SCOPE_MS } from "../src/shared/session-scope.ts";
@@ -187,7 +186,7 @@ export async function startHub(mode: DemoDataMode, early = false, holdProseIndex
 		assert.ok(Number(port) < FORBIDDEN_PORTS[0]! || Number(port) > FORBIDDEN_PORTS[1]!, "the demo hub never takes an owner port");
 		const read = { port: Number(port), host: "devbox", auth: { bearer: key! }, timeoutMs: 3000 };
 		if (!early && mode !== "empty") {
-			// The lead is live once the demo Host reads its fake Herdr; only then does a file append stream to the page.
+			// The lead is live once the demo Host reads its fake carrier; only then does a file append stream to the page.
 			await wait("live lead", async () => ((await threadsSnapshot(read)).find((t) => t.id === "pi:sess-lead")?.live ? true : undefined));
 			if (mode === "huge") {
 				// scripts/pi-demo.ts writes every fixture Session before the hub prints its URL.

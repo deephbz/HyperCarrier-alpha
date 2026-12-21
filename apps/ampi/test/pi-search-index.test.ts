@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backfillSearch, fleetSearch, forgetSearch, forgetSearchBatch, indexProse, searchSchema } from "../src/pi/search.ts";
 import { openWorkingSet, readWorkingSet, sameIndexFunction } from "../src/pi/working-set-db.ts";
-import { DERIVATION_VERSION, derivedVersion, sameIndex } from "../src/pi/working-set-types.ts";
+import { DERIVATION_VERSION, derivedVersion, READER_VERSION, sameIndex } from "../src/pi/working-set-types.ts";
 import type { PiReaderEntry } from "../src/pi/views/types.ts";
 
 const human = (id: string, text: string) => ({ id, kind: "human", blocks: [{ type: "text", text }] }) as unknown as PiReaderEntry;
@@ -18,7 +18,7 @@ function store() {
 	return db;
 }
 function session(db: DatabaseSync, path: string) {
-	db.prepare("INSERT OR REPLACE INTO sessions VALUES (?,?)").run(path, JSON.stringify({ session: { id: path, ref: `ref-${path}`, title: path }, version: derivedVersion("v"), asOf: 1 }));
+	db.prepare("INSERT OR REPLACE INTO sessions VALUES (?,?)").run(path, JSON.stringify({ session: { id: path, ref: `ref-${path}`, title: path }, version: derivedVersion(`${READER_VERSION}:v`), asOf: 1 }));
 }
 const fill = (db: DatabaseSync, paths: number, rows: number) => {
 	db.exec("BEGIN");
@@ -147,10 +147,10 @@ test("search index: the hub's read-only connection never creates or backfills pr
 	writer.close();
 });
 
-test("SQL same_index agrees with sameIndex on current, older, prefix-sharing and malformed versions", () => {
+test("SQL same_index agrees with sameIndex on current, older, other-reader, prefix-sharing and malformed versions", () => {
 	const db = store();
 	const select = db.prepare("SELECT same_index(?) AS same");
-	const versions = [derivedVersion("src"), `${DERIVATION_VERSION}:src`, `${DERIVATION_VERSION - 1}/1/1:src`, `${DERIVATION_VERSION}0/1/1:src`, `${DERIVATION_VERSION}`, "", "fixture"];
+	const versions = [derivedVersion(`${READER_VERSION}:src`), `${DERIVATION_VERSION}:${READER_VERSION}:src`, `${DERIVATION_VERSION}:${READER_VERSION - 1}:src`, `${DERIVATION_VERSION}:${READER_VERSION}0:src`, `${DERIVATION_VERSION - 1}/1/1:src`, `${DERIVATION_VERSION}0/1/1:src`, `${DERIVATION_VERSION}`, "", "fixture"];
 	for (const version of versions) assert.equal(Boolean(select.get(version)!.same), sameIndex(version), version);
-	assert.deepEqual(versions.map(sameIndex), [true, true, false, false, false, false, false]);
+	assert.deepEqual(versions.map(sameIndex), [true, true, false, false, false, false, false, false, false]);
 });

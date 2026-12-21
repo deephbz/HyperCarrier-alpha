@@ -1,52 +1,30 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { after, test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
-import { chromium, type Page } from "playwright";
-import { loadBudget } from "./page-load.ts";
-import { catchAllRoute } from "./catch-all-route.ts";
-import { build } from "vite";
-import react from "@vitejs/plugin-react";
-// @ts-ignore: shared browser discovery is plain ESM.
-import { findChrome } from "../scripts/perf/browser.mjs";
+import { test, type TestContext } from "node:test";
+import type { Page, WebSocketRoute } from "playwright";
+import { component, componentPage, src } from "./component-page.ts";
+import { ENGINE_NAMES, engineSkip, type EngineName } from "./engines.ts";
 
-// The real Overview and RarebitView with the real stylesheets in Chromium; only the hub is a script on the page's
+// The real Overview and RarebitView with the real stylesheets in Chromium and WebKit; only the hub is a script on the page's
 // WebSocket. The 60 px end band belongs to the transcript. A list pane ends at its last 2 px: a reader 30 px above its
 // end keeps a pager or a Prev/Next step in place instead of following the bottom (systems review of ui-new-below).
 
-const web = fileURLToPath(new URL("../web", import.meta.url));
-const ORIGIN = "http://localhost";
 const THREAD = "pi:s1";
 const HOST = { id: "devbox", link: "devbox#pi", label: "devbox", kind: "pi-local", status: "connected" };
 
-async function componentBundle(): Promise<{ script: string; css: string }> {
-	const entry = join(web, "end-band-test-entry.js");
-	const result = await build({
-		configFile: false, root: web, logLevel: "silent", define: { "process.env.NODE_ENV": JSON.stringify("production") }, plugins: [react(), {
-			name: "end-band-test",
-			resolveId: (id) => id === entry ? `\0${entry}` : undefined,
-			load: (id) => id === `\0${entry}` ? `
-				import React from 'react';
-				import { createRoot } from 'react-dom/client';
-				import { Overview } from ${JSON.stringify(join(web, "src/components/Overview.tsx"))};
-				import { RarebitView } from ${JSON.stringify(join(web, "src/views/rarebit/View.tsx"))};
-				const h = React.createElement;
-				const host = ${JSON.stringify(HOST)};
-				const threads = Array.from({ length: 30 }, (_, i) => ({ id: 'pi:q' + i, title: 'Quiet ' + i, createdAt: 0, updatedAt: Date.now() - (i + 1) * 60000, kind: 'thread', activity: 'idle', queued: 0, costUsd: 0, spend: { usd: 0, covers: ['responses', 'failed'] } }));
-				const pane = window.PANE === 'overview'
-					? h(Overview, { data: [{ host, threads, stale: false }], onNew() {}, onHostSetup() {}, onHelp() {} })
-					: h(RarebitView, { host: 'devbox', threadId: ${JSON.stringify(THREAD)} });
-				createRoot(document.getElementById('root')).render(h('div', { className: 'main-slot', style: { height: '500px' } }, pane));
-			` : undefined,
-		}],
-		build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, formats: ["iife"], name: "EndBandTest" } },
-	});
-	const output = (Array.isArray(result) ? result[0]! : result) as { output: { type: string; fileName: string; code?: string; source?: string | Uint8Array }[] };
-	const css = output.output.filter((item) => item.fileName.endsWith(".css")).map((item) => String(item.source)).join("\n");
-	return { script: output.output.find((item) => item.type === "chunk")!.code!, css };
-}
+const END_BAND = component("end-band", `
+	import React from 'react';
+	import { createRoot } from 'react-dom/client';
+	import { Overview } from ${src("components/Overview.tsx")};
+	import { RarebitView } from ${src("views/rarebit/View.tsx")};
+	const h = React.createElement;
+	const host = ${JSON.stringify(HOST)};
+	const threads = Array.from({ length: 30 }, (_, i) => ({ id: 'pi:q' + i, title: 'Quiet ' + i, createdAt: 0, updatedAt: Date.now() - (i + 1) * 60000, kind: 'thread', activity: 'idle', queued: 0, costUsd: 0, spend: { usd: 0, covers: ['responses', 'failed'] } }));
+	const pane = window.PANE === 'overview'
+		? h(Overview, { data: [{ host, threads, stale: false }], onNew() {}, onHostSetup() {}, onHelp() {} })
+		: h(RarebitView, { host: 'devbox', threadId: ${JSON.stringify(THREAD)} });
+	createRoot(document.getElementById('root')).render(h('div', { className: 'main-slot', style: { height: '500px' } }, pane));
+`);
 
 const kinds = { user: 0, continuation: 0, stop: 0, toolCalls: 0, toolResults: 0, thinking: 0, summary: 0, other: 0 };
 /** Alternating user messages and agent stops, ids r0..r(n-1). */
@@ -64,27 +42,11 @@ const continued = (n: number) => {
 	return { ...rarebit(n), items, stats: { user: count("user"), continuation: count("continuation"), stop: count("stop"), compactions: 0, rarebitTokens: n, totalTokens: n, ratio: 1 } };
 };
 
-let chrome: ReturnType<typeof chromium.launch> | undefined;
-let bundle: ReturnType<typeof componentBundle> | undefined;
-after(async () => { await (await chrome)?.close(); });
 
-async function open(t: TestContext, pane: "overview" | "rarebit", served: (n: number) => unknown = rarebit): Promise<{ page: Page; publish: (n: number) => Promise<void>; serve: (value: unknown) => Promise<void>; frame: (value: unknown) => string }> {
-	const { script, css: bundled } = await (bundle ??= componentBundle());
-	const browser = await (chrome ??= chromium.launch({ headless: true, executablePath: findChrome() }));
-	const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
-	t.after(() => page.context().close());
-	page.setDefaultTimeout(3000);
-	loadBudget(page);
-	const css = readFileSync(join(web, "src/styles.css"), "utf8");
-	await catchAllRoute(page, ORIGIN, (route) => {
-		const url = new URL(route.request().url());
-		if (url.pathname === "/component.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: script });
-		if (url.pathname === "/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<meta charset="utf-8"><style>${css}\n${bundled}</style><div id="root"></div><script>window.PANE = ${JSON.stringify(pane)}</script><script src="/component.js"></script>` });
-		return route.abort();
-	});
+async function open(t: TestContext, engine: EngineName, pane: "overview" | "rarebit", served: (n: number) => unknown = rarebit): Promise<{ page: Page; publish: (n: number) => Promise<void>; serve: (value: unknown) => Promise<void>; frame: (value: unknown) => string }> {
 	let send: ((frame: unknown) => void) | undefined;
 	let sid: number | undefined;
-	await page.routeWebSocket("**/ws", (client) => {
+	const hub = (client: WebSocketRoute) => {
 		send = (frame) => client.send(JSON.stringify(frame));
 		send({ t: "hosts", hosts: [HOST] });
 		client.onMessage((message) => {
@@ -93,15 +55,15 @@ async function open(t: TestContext, pane: "overview" | "rarebit", served: (n: nu
 			else if (frame.t === "sub") send!({ t: "snap", sid: frame.sid, value: frame.topic?.kind === "threads" ? { threads: {} } : {} });
 			else if (frame.t === "req" || frame.t === "hub") send!({ t: "res", id: frame.id, ok: false, error: { code: "unsupported", message: "not in this test" } });
 		});
-	});
+	};
 	// The page's hub socket, so a test can deliver a frame in the task of a reader's input (`frame`).
-	await page.addInitScript(() => {
+	const init = (page: Page) => page.addInitScript(() => {
 		const Socket = window.WebSocket;
 		(window as unknown as { WebSocket: unknown }).WebSocket = class extends Socket {
 			constructor(url: string | URL, protocols?: string | string[]) { super(url, protocols); Object.assign(window, { hubSocket: this }); }
 		};
 	});
-	await page.goto(`${ORIGIN}/`);
+	const { page } = await componentPage(t, { engine, serve: END_BAND, timeout: 3000, context: { viewport: { width: 1000, height: 600 } }, globals: { PANE: pane }, init, hub });
 	return {
 		frame: (value) => JSON.stringify({ t: "snap", sid, value }),
 		page,
@@ -120,8 +82,8 @@ const gap = (page: Page, selector: string) => page.evaluate((selector) => { cons
 const scrollTop = (page: Page, selector: string) => page.evaluate((selector) => document.querySelector<HTMLElement>(selector)!.scrollTop, selector);
 const topOf = (page: Page, selector: string) => page.evaluate((selector) => document.querySelector<HTMLElement>(selector)!.getBoundingClientRect().top, selector);
 
-test("end band: an Overview pager 30 px above the end keeps its place", async (t) => {
-	const { page } = await open(t, "overview");
+for (const engine of ENGINE_NAMES) test(`end band: an Overview pager 30 px above the end keeps its place (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page } = await open(t, engine, "overview");
 	const pager = "[data-place='pager:quiet']";
 	await page.locator(pager).waitFor();
 	await toGap(page, "[data-page-scroller]", 30);
@@ -134,8 +96,8 @@ test("end band: an Overview pager 30 px above the end keeps its place", async (t
 	assert.ok(Math.abs(after - before) <= 1, `the pager moved from ${before.toFixed(1)} to ${after.toFixed(1)}`);
 });
 
-test("end band: a Rarebit Next step that lands 30 px above the end does not follow arrivals; nor does Prev", async (t) => {
-	const { page, publish } = await open(t, "rarebit");
+for (const engine of ENGINE_NAMES) test(`end band: a Rarebit Next step that lands 30 px above the end does not follow arrivals; nor does Prev (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page, publish } = await open(t, engine, "rarebit");
 	const scroll = ".rb-scroll";
 	await page.locator("[data-rarebit=r39]").waitFor();
 	// The last stop below r38 is sized so that Next, which puts r38 near the top, lands 30 px above the end.
@@ -169,8 +131,8 @@ test("end band: a Rarebit Next step that lands 30 px above the end does not foll
 });
 
 // verify-ampi T3b hide-continuations: Prev leaves the bottom; Hide continuations keeps the first visible message.
-test("end band: after Prev, Hide continuations keeps the first visible Rarebit message at its height", async (t) => {
-	const { page } = await open(t, "rarebit", () => continued(200));
+for (const engine of ENGINE_NAMES) test(`end band: after Prev, Hide continuations keeps the first visible Rarebit message at its height (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page } = await open(t, engine, "rarebit", () => continued(200));
 	await page.locator("[data-rarebit=r199]").waitFor();
 	await frames(page);
 	const anchor = () => page.evaluate(() => {
@@ -197,8 +159,8 @@ test("end band: after Prev, Hide continuations keeps the first visible Rarebit m
 
 // verify-ampi T3b show-keeps-place (I17): Show remaps the 60-message window around the anchor. The shown slice can end
 // a few continuations below it, too little content for the anchor's height, and the restore then clamps at the bottom.
-test("end band: after Prev, Hide then Show continuations keeps the first visible Rarebit message at its height", async (t) => {
-	const { page } = await open(t, "rarebit", () => continued(200));
+for (const engine of ENGINE_NAMES) test(`end band: after Prev, Hide then Show continuations keeps the first visible Rarebit message at its height (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page } = await open(t, engine, "rarebit", () => continued(200));
 	await page.locator("[data-rarebit=r199]").waitFor();
 	await frames(page);
 	const from = await scrollTop(page, ".rb-scroll");
@@ -223,8 +185,8 @@ test("end band: after Prev, Hide then Show continuations keeps the first visible
 
 // The jump effect is the one writer of a placed message: the hook restores nothing in the render a step or a toggle
 // places, whatever order the effects run in.
-test("end band: Prev, Hide and Show each write the Rarebit scrollTop once", async (t) => {
-	const { page } = await open(t, "rarebit", () => continued(200));
+for (const engine of ENGINE_NAMES) test(`end band: Prev, Hide and Show each write the Rarebit scrollTop once (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page } = await open(t, engine, "rarebit", () => continued(200));
 	await page.locator("[data-rarebit=r199]").waitFor();
 	await frames(page);
 	await page.evaluate(() => {
@@ -246,8 +208,8 @@ test("end band: Prev, Hide and Show each write the Rarebit scrollTop once", asyn
 
 // A resize before the placing write's scroll event (the panel or the window changes size) restores the hook's record:
 // the record must be the placed message, not the place before it.
-test("end band: a resize before the scroll event keeps the message that Prev, Hide or Show placed", async (t) => {
-	const { page } = await open(t, "rarebit", () => continued(200));
+for (const engine of ENGINE_NAMES) test(`end band: a resize before the scroll event keeps the message that Prev, Hide or Show placed (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page } = await open(t, engine, "rarebit", () => continued(200));
 	await page.locator("[data-rarebit=r199]").waitFor();
 	await frames(page);
 	// From the bottom, Prev lands r196 over tail space: the placed scrollTop is the bottom.
@@ -277,8 +239,8 @@ test("end band: a resize before the scroll event keeps the message that Prev, Hi
 
 // A placement ends at the view's record(): the hook keeps the place again in the next render. A message above the placed
 // one that grows (its snapshot text changes) moves the placed message unless that render restores it.
-test("end band: after Prev places a Rarebit message, a message above it that grows keeps it at its height", async (t) => {
-	const { page, serve } = await open(t, "rarebit");
+for (const engine of ENGINE_NAMES) test(`end band: after Prev places a Rarebit message, a message above it that grows keeps it at its height (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page, serve } = await open(t, engine, "rarebit");
 	const scroll = ".rb-scroll";
 	await page.locator("[data-rarebit=r39]").waitFor();
 	await page.evaluate(() => { const el = document.querySelector<HTMLElement>(".rb-scroll")!; el.scrollTop = el.scrollHeight / 2; });
@@ -305,8 +267,8 @@ test("end band: after Prev places a Rarebit message, a message above it that gro
 
 // The reader's own scroll input takes back a place the view holds: a step's write waits for its render, and a wheel or
 // key in between wins (systems review of K1). Without input the step writes once.
-test("end band: a reader's scroll input before a Rarebit step lands takes the place back", async (t) => {
-	const { page } = await open(t, "rarebit");
+for (const engine of ENGINE_NAMES) test(`end band: a reader's scroll input before a Rarebit step lands takes the place back (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page } = await open(t, engine, "rarebit");
 	await page.locator("[data-rarebit=r39]").waitFor();
 	await page.evaluate(() => { const el = document.querySelector<HTMLElement>(".rb-scroll")!; el.scrollTop = el.scrollHeight / 2; });
 	await frames(page);
@@ -331,8 +293,8 @@ test("end band: a reader's scroll input before a Rarebit step lands takes the pl
 
 // After the reader's input takes a step back, a render restores the reader's place. That place is where the reader is
 // until their scroll's first frame, so the restore must write nothing: a write cancels the browser's smooth scroll.
-test("end band: a scroll up that takes a Rarebit step back keeps going through an arrival before its first frame", async (t) => {
-	const { page, frame } = await open(t, "rarebit");
+for (const engine of ENGINE_NAMES) test(`end band: a scroll up that takes a Rarebit step back keeps going through an arrival before its first frame (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page, frame } = await open(t, engine, "rarebit");
 	await page.locator("[data-rarebit=r39]").waitFor();
 	await page.evaluate(() => { const el = document.querySelector<HTMLElement>(".rb-scroll")!; el.scrollTop = el.scrollHeight / 2; });
 	await frames(page);
@@ -354,8 +316,8 @@ test("end band: a scroll up that takes a Rarebit step back keeps going through a
 
 // An up scroll from the end leaves the end at its input. A smooth scroll (the browser's own for a wheel or an arrow key)
 // moves no pixel before its first frame; an arrival that renders before it would follow and cancel it.
-test("end band: an up scroll from the Rarebit end keeps going through an arrival before its first frame", async (t) => {
-	const { page, frame } = await open(t, "rarebit");
+for (const engine of ENGINE_NAMES) test(`end band: an up scroll from the Rarebit end keeps going through an arrival before its first frame (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page, frame } = await open(t, engine, "rarebit");
 	await page.locator("[data-rarebit=r39]").waitFor();
 	await frames(page);
 	let n = 40;
@@ -382,8 +344,8 @@ test("end band: an up scroll from the Rarebit end keeps going through an arrival
 
 // Blank tail space shows only at the newest message. Show remaps the window around the anchor and can end it a row
 // below; while newer messages wait behind "Show 60 newer", they fill the space below the anchor instead.
-test("end band: Show that ends the window just below the anchor fills it with newer messages, not blank space", async (t) => {
-	const { page } = await open(t, "rarebit", () => continued(200));
+for (const engine of ENGINE_NAMES) test(`end band: Show that ends the window just below the anchor fills it with newer messages, not blank space (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page } = await open(t, engine, "rarebit", () => continued(200));
 	await page.locator("[data-rarebit=r199]").waitFor();
 	await frames(page);
 	const scroll = ".rb-scroll";
@@ -417,8 +379,8 @@ test("end band: Show that ends the window just below the anchor fills it with ne
 // A Rarebit step can add tail space in one pass and write scrollTop in the next. A reader's scroll input between the
 // two takes the place back (K1); the dropped step must not leave its tail space. React runs both passes in one task, so
 // the input here comes as the spacer mounts.
-test("end band: a reader's scroll input that takes back a Rarebit step leaves no tail space of the step", async (t) => {
-	const { page } = await open(t, "rarebit");
+for (const engine of ENGINE_NAMES) test(`end band: a reader's scroll input that takes back a Rarebit step leaves no tail space of the step (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page } = await open(t, engine, "rarebit");
 	await page.locator("[data-rarebit=r39]").waitFor();
 	// The reader stops with r38, the last user message, just below the top line: Next's target.
 	await page.evaluate(() => {
@@ -451,13 +413,13 @@ test("end band: a reader's scroll input that takes back a Rarebit step leaves no
 // A toggle keeps the anchor at its offset; a window that slides to fill newer messages keeps that much content above it.
 // A tall continuation across the top edge puts the first visible message 160 px down, more than the window's own top. The
 // hidden list keeps more than 60 messages after it, so the slid window starts at or above it.
-test("end band: Hide that slides the window to newer messages keeps an anchor that sits low on screen", async (t) => {
+for (const engine of ENGINE_NAMES) test(`end band: Hide that slides the window to newer messages keeps an anchor that sits low on screen (${engine})`, { skip: engineSkip(engine) }, async (t) => {
 	const tall = (n: number) => {
 		const value = continued(n);
 		for (const i of [215, 217, 218, 219]) value.items[i] = { ...value.items[i]!, kind: "continuation", text: `Continue ${i}. ${"A long continuation. ".repeat(250)}` };
 		return value;
 	};
-	const { page } = await open(t, "rarebit", () => tall(400));
+	const { page } = await open(t, engine, "rarebit", () => tall(400));
 	await page.locator("[data-rarebit=r399]").waitFor();
 	await page.evaluate(() => { document.querySelector<HTMLElement>(".main-slot")!.style.height = "1200px"; });
 	await frames(page);
@@ -491,8 +453,8 @@ test("end band: Hide that slides the window to newer messages keeps an anchor th
 
 // Tail space belongs to the jump that placed a message. A window change of the reader's own, such as Show 60 earlier
 // and then Show 60 newer, places nothing, so the old room does not come back below the newest message.
-test("end band: Show 60 earlier then Show 60 newer leaves no tail space of an earlier step", async (t) => {
-	const { page } = await open(t, "rarebit", () => rarebit(200));
+for (const engine of ENGINE_NAMES) test(`end band: Show 60 earlier then Show 60 newer leaves no tail space of an earlier step (${engine})`, { skip: engineSkip(engine) }, async (t) => {
+	const { page } = await open(t, engine, "rarebit", () => rarebit(200));
 	await page.locator("[data-rarebit=r199]").waitFor();
 	await frames(page);
 	const blank = () => page.evaluate(() => [...document.querySelector<HTMLElement>(".rb-scroll")!.children].filter((node) => node.getAttribute("aria-hidden") === "true").reduce((sum, node) => sum + (node as HTMLElement).offsetHeight, 0));

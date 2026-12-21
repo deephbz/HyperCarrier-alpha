@@ -13,18 +13,21 @@ export function SessionTitle({ children, title, summary, host, parent }: { child
 	useEffect(() => { setCopied(undefined); setOpen(false); }, [summary?.id, host]);
 	const date = (value?: number) => value === undefined ? "Unknown" : new Date(value).toLocaleString(undefined, { hour12: false });
 	const location = summary?.location;
-	// A thread of a kind Herdr does not run has no pane.
-	const paneless = summary !== undefined && kindOfThread(summary.id)?.herdr === false;
+	const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+	// A thread of a kind no carrier runs has no pane.
+	const kind = summary === undefined ? undefined : kindOfThread(summary.id);
+	const paneless = kind !== undefined && !kind.carrier;
 	const rows = [
 		["Title", title], ["Directory", summary?.cwd || "Unknown"], ["Cost", summary?.updating ? "Updating" : summary ? summary.spendLabel ?? money(summary.costUsd) : "Unknown"],
-		["Workspace", location?.workspaceLabel || location?.workspace || "Unknown"],
-		["Tab", location?.tabLabel || location?.tab || "Unknown"], ["Pane", paneless ? undefined : location?.pane || "Unknown"],
+		[`${kind?.carrier ?? "Carrier"} session`, location?.workspaceLabel || location?.workspace || "Unknown"],
+		["Window", location?.tabLabel || location?.tab || "Unknown"],
+		[capitalize(kind?.target ?? "pane"), paneless ? undefined : [location?.paneLabel, location?.pane].filter(Boolean).join(" · ") || "Unknown"],
 		["Kind", summary?.kind || "Unknown"], ["Team", summary?.team?.teamId],
 		["Role", summary?.team ? [summary.team.role, summary.team.worker].filter(Boolean).join(" · ") : undefined],
-		["Host", hostLabelFor(host, hosts)], ["Session", summary?.id || "Unknown"], ["Reference", summary?.ref || "Unknown"],
+		["Host", hostLabelFor(host, hosts)], [kind?.carrier ? "Pi Session" : "Session", summary?.id || "Unknown"], ["Reference", summary?.ref || "Unknown"],
 		["Model", summary?.model || "Unknown"], ["Started", date(summary?.createdAt)], ["Updated", date(summary?.updatedAt)],
 		["Live", summary?.live === undefined ? "Unknown" : summary.live ? "Running" : "Not running"],
-		["Control", summary?.control ? "Control extension" : summary?.live ? "typed into Herdr pane" : "Not running"],
+		["Control", summary?.control ? "Control extension" : summary?.live ? `typed into the ${kind?.carrier ?? "carrier"} ${kind?.target ?? "pane"}` : "Not running"],
 	].filter((row): row is [string, string] => Boolean(row[1]));
 	const copy = async () => {
 		try { await navigator.clipboard.writeText(rows.map(([key, value]) => `${key}: ${value}`).join("\n")); setCopied("ok"); }

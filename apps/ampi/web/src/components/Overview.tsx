@@ -13,6 +13,7 @@ import { emptyNote, reading, unavailable } from "../host-lists.ts";
 import { arcCoverage, arcNeedsRows, coverageNote } from "../views/cos/needs.ts";
 
 import { activeSpend } from "../views/cos/totals.ts";
+import { PI_TARGET } from "../host-kinds.ts";
 
 type Row = { host: string; hostLabel: string; t: ThreadSummary };
 
@@ -144,7 +145,7 @@ export function Overview({ data, onNew, onHostSetup, onHelp }: OverviewStepProps
 							</h2>
 							{(signals.length > 0 || asks.length === 0) && <List {...paging("needs")}
 								rows={signals}
-								empty="No error or waiting pane. Idle threads are not necessarily done."
+								empty={`No error or waiting ${PI_TARGET}. Idle threads are not necessarily done.`}
 								reason={(t) => attentionOf(t).map((a) => `${a.source}: ${a.reason}`).join(" · ")}
 							/>}
 							{asks.length > 0 && <List {...paging("needs-arc")} rows={asks} empty="" reason={(t) => `${arcNeedsYou(t)}${t.arc?.stale ? " · Arc out of date" : ""}`} />}

@@ -1,8 +1,8 @@
-// Rows h and i, one rule owner: every Herdr Pi pane is a live Session row, and the Host agent stays up.
+// Rows h and i, one rule owner: every carrier target that runs Pi is a live Session row, and the Host agent stays up.
 // Drivers:
-//   - journey H (journeys.mjs) and agent-recovery.ts: the disposable demo hub and its fake Herdr, strict;
-//   - scripts/smoke-live.mjs (hc-lenses, deploy owner): the live hub and the real `herdr agent list`.
-// This module reads only what a driver passes in. It never finds a hub, a key, or a port on its own.
+//   - journey H (journeys.mjs) and agent-recovery.ts: the disposable demo hub and its fake carrier, strict;
+//   - scripts/smoke-live.mjs (hc-lenses, deploy owner): the live hub and the real carrier (carrier-rex.cjs).
+// This module reads only what a driver passes in. It never finds a hub, a key, a port or a carrier on its own.
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { basename } from 'node:path';
@@ -39,21 +39,22 @@ export function topicSnapshot({ port, host, auth, topic, timeoutMs = 5000 }) {
 }
 
 /**
- * Row h: each Herdr Pi agent ({ pane_id, agent_status }) against the Session rows.
- * A pane passes when a live row has it as location.pane. With `activity`, Herdr working must not show idle and
- * Herdr idle must show idle. Returns the per-pane problems and whether at most `missingShare` of panes fail.
+ * Row h: each carrier Pi target ({ target, state }) against the Session rows.
+ * A target passes when a live row has it as location.pane. With `activity`, a working target must not show idle and
+ * an idle target must show idle; state null (the program reports nothing) checks the row only.
+ * Returns the per-target problems and whether at most `missingShare` of targets fail.
  */
 export function paneCoverage(agents, threads, { activity = true, missingShare = 0 } = {}) {
   const rows = agents.map(a => {
-    const t = threads.find(t => t.location?.pane === a.pane_id);
+    const t = threads.find(t => t.location?.pane === a.target);
     const problem = !t ? 'missing' : !t.live ? 'not live'
-      : activity && a.agent_status === 'working' && t.activity === 'idle' ? 'busy shown idle'
-      : activity && a.agent_status === 'idle' && t.activity !== 'idle' ? `idle shown ${t.activity}` : null;
-    return { pane: a.pane_id, herdr: a.agent_status, thread: t?.id ?? null, activity: t?.activity ?? null, problem };
+      : activity && a.state === 'working' && t.activity === 'idle' ? 'busy shown idle'
+      : activity && a.state === 'idle' && t.activity !== 'idle' ? `idle shown ${t.activity}` : null;
+    return { pane: a.target, carrier: a.state, thread: t?.id ?? null, activity: t?.activity ?? null, problem };
   });
   const problems = rows.filter(r => r.problem);
   return {
-    herdrPi: agents.length,
+    carrierPi: agents.length,
     matched: agents.length - problems.length,
     liveThreads: threads.filter(t => t.live).length,
     problems,
@@ -61,9 +62,22 @@ export function paneCoverage(agents, threads, { activity = true, missingShare = 
   };
 }
 
-/** Pi agents from a real `herdr agent list` (deploy driver). */
-export function herdrAgentList(bin = 'herdr') {
-  return JSON.parse(execFileSync(bin, ['agent', 'list'], { encoding: 'utf8', timeout: 10_000 })).result.agents.filter(a => a.agent === 'pi');
+/**
+ * Pi targets of a fake carrier state (test/fake-carrier.cjs `agents`): the demo hub and agent-recovery drivers.
+ * The fake reports program status {app: pi, state: agent_status} for a target whose `agent` is pi.
+ */
+export function fakeCarrierPi(state) {
+  return state.agents.filter(a => a.agent === 'pi').map(a => ({ target: a.pane_id, state: a.agent_status ?? null }));
+}
+
+/**
+ * Pi targets of a real carrier (deploy driver): every target in layout() whose program status names Pi.
+ * A target whose status read fails (closed between the two reads) is skipped.
+ */
+export async function carrierPi(carrier) {
+  const ids = (await carrier.layout()).flatMap(g => g.windows.flatMap(w => w.targets.map(t => t.id)));
+  const status = await Promise.all(ids.map(id => carrier.programStatus(id).catch(() => null)));
+  return ids.flatMap((id, i) => status[i]?.app === 'pi' ? [{ target: id, state: status[i].state ?? null }] : []);
 }
 
 /** Row i: pids of the hub's local remote agents (direct children running the agent bootstrap). */

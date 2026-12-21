@@ -1,10 +1,11 @@
 // Pi extension: one hc-control/1 endpoint per live Session (apps/ampi/docs/pi-backend.md §1).
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createControl } from "./control.ts";
+import { type ControlOptions, createControl } from "./control.ts";
 import { openEndpoint, resolveAgentDir } from "./endpoint.ts";
+import { type CarrierTarget, carrierTargetsFrom } from "./observation.ts";
 import { controlStamp } from "./stamp.ts";
-import { createSelfUpdate } from "./update.ts";
+import { createSelfUpdate, updateTimingFromEnv } from "./update.ts";
 
 export const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 /** How long a reloading descriptor asks clients to wait for the reloaded endpoint. */
@@ -20,6 +21,16 @@ export function buildStamp() {
   return (stamp ??= controlStamp());
 }
 
+/** The options below; `carrierTargets` overrides the environment's (observation.ts carrierTargetsFrom), for tests. */
+type ExtensionOptions = ControlOptions & {
+  agentDir?: string;
+  tmp?: string;
+  listen?: Parameters<typeof openEndpoint>[0]["listen"];
+  carrierTargets?: CarrierTarget[];
+  selfUpdate?: Record<string, unknown>;
+  isCacheGoblin?: (command: any) => boolean;
+};
+
 /**
  * Options: `agentDir`, `listen` (transport override for tests), `stamp`
  * (the build status reports; default buildStamp()), and the
@@ -27,11 +38,12 @@ export function buildStamp() {
  * `selfUpdate` overrides self-update options (update.ts) and `isCacheGoblin` the
  * Cache Goblin command match, for tests.
  */
-export function createHcControlExtension(options = {}) {
+export function createHcControlExtension(options: ExtensionOptions = {}) {
   return function hcControl(pi) {
     const loaded = "stamp" in options ? options.stamp : buildStamp();
     let selfUpdate;
-    const control = createControl(pi, { ...options, stamp: loaded, onExpect: (stamp) => selfUpdate?.expect(stamp) });
+    const carrierTargets = options.carrierTargets ?? carrierTargetsFrom();
+    const control = createControl(pi, { ...options, carrierTargets, stamp: loaded, onExpect: (stamp) => selfUpdate?.expect(stamp) });
     let ui;
     let sessionId;
     let endpoint;
@@ -99,6 +111,7 @@ export function createHcControlExtension(options = {}) {
             version: VERSION,
             nonce,
             handle: control.handle,
+            carrierTargets,
             ...(options.listen ? { listen: options.listen } : {}),
             ...(options.tmp ? { tmp: options.tmp } : {}),
           });
@@ -130,4 +143,4 @@ export function createHcControlExtension(options = {}) {
   };
 }
 
-export default createHcControlExtension();
+export default createHcControlExtension({ selfUpdate: updateTimingFromEnv() });

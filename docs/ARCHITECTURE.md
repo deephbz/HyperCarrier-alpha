@@ -39,7 +39,7 @@ bounded session activity and derived summaries. It uses HC Control for a
 per-Session socket. It serves Pi Hosts only; the [README](../README.md) names
 the durable release.
 
-AmPi is an experimental midway snapshot with live Herdr integration paths.
+AmPi is an experimental midway snapshot with live terminal-carrier (Rex) integration paths.
 Full UX acceptance remains open. Arc cache, boundary, model, command, and
 performance work remains open.
 

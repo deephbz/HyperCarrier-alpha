@@ -1,6 +1,7 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
+import { stubGlobals } from "./globals.ts";
 
 // A fake browser history: one entry list with an index, history writes counted (WebKit limits them).
 type Entry = { state: unknown; hash: string };
@@ -21,20 +22,32 @@ const history = {
 	back() { if (fake.index > 0) fake.index--; },
 	forward() { if (fake.index < fake.entries.length - 1) fake.index++; },
 };
-Object.assign(globalThis, { location, history, window: new EventTarget() });
+const fakeWindow = new EventTarget();
 
-/** A fresh module instance per test, as after a page load on the current fake history. */
+/** A fresh module instance per test, as after a page load on the current fake history. The fakes are the page's
+ * globals for this test only (test/globals.ts); a reload in the same test keeps them. A module's deferred history
+ * write (its FLUSH_MS timer) lands when the test ends, while the fakes are still there. */
+type Nav = typeof import("../web/src/nav.ts");
 let loads = 0;
-async function load(entries: Entry[], index = entries.length - 1) {
+const pages = new WeakMap<TestContext, Nav[]>();
+async function load(t: TestContext, entries: Entry[], index = entries.length - 1) {
+	let loaded = pages.get(t);
+	if (!loaded) {
+		const restore = stubGlobals({ location, history, window: fakeWindow }), modules: Nav[] = [];
+		pages.set(t, (loaded = modules));
+		t.after(() => { for (const nav of modules) nav.flushEntry(); restore(); });
+	}
 	Object.assign(fake, { entries, index, writes: 0 });
-	return import(`../web/src/nav.ts?load=${loads++}`) as Promise<typeof import("../web/src/nav.ts")>;
+	const nav = (await import(`../web/src/nav.ts?load=${loads++}`)) as Nav;
+	loaded.push(nav);
+	return nav;
 }
 const state = () => history.state as { id?: string; nav?: number | null; focus?: string; place?: { id: string } };
 const session = (thread: string, query = "") => `#/h/local/t/${thread}${query}`;
 const overview = "#/v/overview";
 
-test("entryKind: Sessions, pages and entry links are steps; a panel-only change is not", async () => {
-	const { entryKind } = await load([{ state: null, hash: overview }]);
+test("entryKind: Sessions, pages and entry links are steps; a panel-only change is not", async (t) => {
+	const { entryKind } = await load(t, [{ state: null, hash: overview }]);
 	assert.equal(entryKind(overview, session("a")), "push");
 	assert.equal(entryKind(session("a"), overview), "push");
 	assert.equal(entryKind(session("a"), session("b")), "push");
@@ -45,16 +58,16 @@ test("entryKind: Sessions, pages and entry links are steps; a panel-only change 
 	assert.equal(entryKind("#/h/local", "#/h/other"), "push");
 });
 
-test("boot: a fresh tab is depth 0 and Back there stays in AmPi", async () => {
-	const nav = await load([{ state: null, hash: "#/other-site" }, { state: null, hash: overview }]);
+test("boot: a fresh tab is depth 0 and Back there stays in AmPi", async (t) => {
+	const nav = await load(t, [{ state: null, hash: "#/other-site" }, { state: null, hash: overview }]);
 	assert.deepEqual(nav.arriveEntry(), { kind: "new" });
 	assert.equal(state().nav, 0);
 	nav.goBack();
 	assert.equal(location.hash, overview);
 });
 
-test("navigate stamps depth at write time; Back and Forward return each entry's focus", async () => {
-	const nav = await load([{ state: null, hash: session("a") }]);
+test("navigate stamps depth at write time; Back and Forward return each entry's focus", async (t) => {
+	const nav = await load(t, [{ state: null, hash: session("a") }]);
 	nav.arriveEntry();
 	nav.noteFocus("transcript");
 	assert.equal(nav.navigate(overview), true);
@@ -71,25 +84,25 @@ test("navigate stamps depth at write time; Back and Forward return each entry's 
 	assert.equal(fake.entries.length, 2);
 });
 
-test("a hash edit that skips navigate counts as a new step", async () => {
-	const nav = await load([{ state: null, hash: overview }]);
+test("a hash edit that skips navigate counts as a new step", async (t) => {
+	const nav = await load(t, [{ state: null, hash: overview }]);
 	nav.arriveEntry();
 	history.pushState(null, "", session("a")); // the address bar or another location.hash writer
 	assert.deepEqual(nav.arriveEntry(), { kind: "new" });
 	assert.equal(state().nav, 1);
 });
 
-test("a reload keeps the entry and returns its focus", async () => {
-	const first = await load([{ state: null, hash: session("a") }]);
+test("a reload keeps the entry and returns its focus", async (t) => {
+	const first = await load(t, [{ state: null, hash: session("a") }]);
 	first.arriveEntry();
 	first.noteFocus("composer");
 	first.flushEntry();
-	const reloaded = await load(fake.entries);
+	const reloaded = await load(t, fake.entries);
 	assert.deepEqual(reloaded.arriveEntry(), { kind: "traverse", focus: "composer" });
 });
 
-test("Find: the first match jump is a step, later jumps replace it, so Back returns to the reading place first", async () => {
-	const nav = await load([{ state: null, hash: overview }]);
+test("Find: the first match jump is a step, later jumps replace it, so Back returns to the reading place first", async (t) => {
+	const nav = await load(t, [{ state: null, hash: overview }]);
 	nav.arriveEntry();
 	nav.navigate(session("a"));
 	nav.arriveEntry();
@@ -111,8 +124,8 @@ test("Find: the first match jump is a step, later jumps replace it, so Back retu
 	assert.equal(location.hash, overview, "the second Back leaves the Session");
 });
 
-test("a panel-only change replaces the entry and keeps its place", async () => {
-	const nav = await load([{ state: null, hash: session("a") }]);
+test("a panel-only change replaces the entry and keeps its place", async (t) => {
+	const nav = await load(t, [{ state: null, hash: session("a") }]);
 	nav.arriveEntry();
 	nav.noteEntry({ place: { id: "p" } }, nav.entryId());
 	nav.navigate(session("a", "?p=rarebit"));
@@ -121,7 +134,7 @@ test("a panel-only change replaces the entry and keeps its place", async () => {
 	assert.equal(state().nav, 0);
 });
 
-test("one Session has one route: every link builder names its Host by Host ID", async () => {
+test("one Session has one route: every link builder names its Host by Host ID", async (t) => {
 	// The notification builder is checked in needs-you-notify.test.ts, which loads attention.ts with the web build.
 	const { href, parseRoute } = await import("../web/src/util.ts");
 	const canonical = "#/h/devbox/t/pi%3Asess-a";
@@ -140,9 +153,9 @@ test("one Session has one route: every link builder names its Host by Host ID", 
 	assert.equal(href.thread("devbox#pi", "t-1", { entry: "m1" }), "#/h/devbox/t/t-1?e=m1");
 });
 
-test("a link-key thread route stays as typed and names no Host", async () => {
+test("a link-key thread route stays as typed and names no Host", async (t) => {
 	const old = "#/h/devbox%23pi/t/pi%3Asess-a?e=m1";
-	const nav = await load([{ state: null, hash: overview }]);
+	const nav = await load(t, [{ state: null, hash: overview }]);
 	nav.arriveEntry();
 	history.pushState(null, "", old); // a pasted bookmark: the browser's own step
 	assert.deepEqual(nav.arriveEntry(), { kind: "new" });
@@ -150,8 +163,8 @@ test("a link-key thread route stays as typed and names no Host", async () => {
 	assert.equal(nav.navigate("#/h/devbox/t/pi%3Asess-a?e=m1"), true, "the Host ID route is another route");
 });
 
-test("a thread route resolves by Host ID: a link-key or durable thread route names no Host; a Host route keeps its link key", async () => {
-	await load([{ state: null, hash: overview }]);
+test("a thread route resolves by Host ID: a link-key or durable thread route names no Host; a Host route keeps its link key", async (t) => {
+	await load(t, [{ state: null, hash: overview }]);
 	const { href, parseRoute } = await import("../web/src/util.ts");
 	const { findHost } = await import("../web/src/components/host-label.ts");
 	const hosts = [{ id: "devbox", link: "devbox#pi" }];
@@ -161,8 +174,8 @@ test("a thread route resolves by Host ID: a link-key or durable thread route nam
 	}
 });
 
-test("focus writes are deferred: 200 focus changes cost one history write (WebKit's 100 per 10 s limit)", async () => {
-	const nav = await load([{ state: null, hash: session("a") }]);
+test("focus writes are deferred: 200 focus changes cost one history write (WebKit's 100 per 10 s limit)", async (t) => {
+	const nav = await load(t, [{ state: null, hash: session("a") }]);
 	nav.arriveEntry();
 	fake.writes = 0;
 	for (let i = 0; i < 200; i++) nav.noteFocus(i % 2 ? "transcript" : "composer");
@@ -172,8 +185,8 @@ test("focus writes are deferred: 200 focus changes cost one history write (WebKi
 	assert.equal(state().focus, "transcript", "the last focus wins");
 });
 
-test("a waiting focus record never lands on the entry the browser moved to", async () => {
-	const nav = await load([{ state: null, hash: overview }]);
+test("a waiting focus record never lands on the entry the browser moved to", async (t) => {
+	const nav = await load(t, [{ state: null, hash: overview }]);
 	nav.arriveEntry();
 	nav.navigate(session("a"));
 	nav.arriveEntry();
@@ -185,8 +198,8 @@ test("a waiting focus record never lands on the entry the browser moved to", asy
 	assert.deepEqual(nav.arriveEntry(), { kind: "traverse", focus: undefined });
 });
 
-test("entryState sees a waiting place before it is written, so a remount in the same entry reads the newest place", async () => {
-	const nav = await load([{ state: null, hash: overview }, { state: null, hash: session("a") }]);
+test("entryState sees a waiting place before it is written, so a remount in the same entry reads the newest place", async (t) => {
+	const nav = await load(t, [{ state: null, hash: overview }, { state: null, hash: session("a") }]);
 	nav.arriveEntry();
 	nav.noteEntry({ place: { id: "newest" } }, nav.entryId());
 	assert.equal(state().place, undefined);
@@ -201,8 +214,8 @@ function hashEdit(hash: string) {
 	fake.index++;
 }
 
-test("a place noted just before a hash edit survives it, and Back returns that place (T3d back-keeps-place)", async () => {
-	const nav = await load([{ state: null, hash: session("a") }]);
+test("a place noted just before a hash edit survives it, and Back returns that place (T3d back-keeps-place)", async (t) => {
+	const nav = await load(t, [{ state: null, hash: session("a") }]);
 	nav.arriveEntry();
 	nav.noteEntry({ place: { id: "older" } }, nav.entryId());
 	nav.flushEntry();
@@ -218,8 +231,8 @@ test("a place noted just before a hash edit survives it, and Back returns that p
 	assert.deepEqual(state().place, { id: "newest" }, "and reaches the entry's copy once it is current again");
 });
 
-test("a note observed on one entry and recorded after a navigation stays on that entry", async () => {
-	const nav = await load([{ state: null, hash: session("a") }]);
+test("a note observed on one entry and recorded after a navigation stays on that entry", async (t) => {
+	const nav = await load(t, [{ state: null, hash: session("a") }]);
 	nav.arriveEntry();
 	const at = nav.entryId();
 	nav.navigate(overview);
@@ -232,8 +245,8 @@ test("a note observed on one entry and recorded after a navigation stays on that
 	assert.deepEqual(nav.entryState().place, { id: "late" });
 });
 
-test("reading at the newest end clears an older place, so Back follows new messages", async () => {
-	const nav = await load([{ state: null, hash: session("a") }]);
+test("reading at the newest end clears an older place, so Back follows new messages", async (t) => {
+	const nav = await load(t, [{ state: null, hash: session("a") }]);
 	nav.arriveEntry();
 	nav.noteEntry({ place: { id: "older" } }, nav.entryId());
 	nav.flushEntry();
@@ -246,8 +259,8 @@ test("reading at the newest end clears an older place, so Back follows new messa
 	assert.equal(state().place, undefined);
 });
 
-test("the ledger stays bounded: an evicted entry leaves both its notes and its unwritten mark", async () => {
-	const nav = await load([{ state: null, hash: session("a") }]);
+test("the ledger stays bounded: an evicted entry leaves both its notes and its unwritten mark", async (t) => {
+	const nav = await load(t, [{ state: null, hash: session("a") }]);
 	nav.arriveEntry();
 	const first = nav.entryId();
 	nav.noteEntry({ place: { id: "first" } }, first);
@@ -258,16 +271,16 @@ test("the ledger stays bounded: an evicted entry leaves both its notes and its u
 	assert.equal(fake.writes, 0, "an evicted entry has nothing left to write");
 });
 
-test("a null-state entry reloads as depth 0, and the next step counts from there", async () => {
-	const nav = await load([{ state: null, hash: overview }, { state: null, hash: session("a") }]);
+test("a null-state entry reloads as depth 0, and the next step counts from there", async (t) => {
+	const nav = await load(t, [{ state: null, hash: overview }, { state: null, hash: session("a") }]);
 	assert.deepEqual(nav.arriveEntry(), { kind: "new" });
 	assert.equal(state().nav, 0);
 	nav.navigate(overview);
 	assert.equal(state().nav, 1);
 });
 
-test("carrier: AmPi.app owns ⌘[ / ⌘]; a plain browser keeps its own Back", async () => {
-	const { carrier } = await load([{ state: null, hash: overview }]);
+test("carrier: AmPi.app owns ⌘[ / ⌘]; a plain browser keeps its own Back", async (t) => {
+	const { carrier } = await load(t, [{ state: null, hash: overview }]);
 	assert.equal(carrier(), "browser");
 	Object.assign(window, { webkit: { messageHandlers: { ampi: {} } } });
 	try {

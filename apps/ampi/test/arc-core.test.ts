@@ -1,11 +1,13 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fc from "fast-check";
 import { createBuilder, fingerprint, type Admission, type BuilderOptions, type BuilderState, type ModelInput, type ModelResult, type SourceSnapshot, type Store } from "../src/arc/core/index.ts";
 import { constructArc, storeAnswer, validateAnswer } from "../src/arc/core/construct.ts";
 import { hostAdmission } from "../src/arc/service/admission.ts";
-import { automaticSchedule } from "../src/arc/service/schedule.ts";
+import { automaticSchedule, type ScheduleState } from "../src/arc/service/schedule.ts";
 import type { ArcAnswer, BuildRecord } from "../src/shared/arc.ts";
+import { checkProperty } from "./property.ts";
 
 const MODEL = "fixture/model";
 function snapshot(count = 6): SourceSnapshot {
@@ -878,4 +880,56 @@ test("Builder: a joined owner trigger strengthens a queued stop and survives res
  assert.deepEqual(await builder.request("host/session", "stop", "incremental", "watcher", { trigger: "stop", nextAt: "2026-01-01T00:01:00Z" }), first);
  builder = f.create(); assert.equal(builder.status()[0]!.record!.trigger, "owner");
  wall = "2026-01-01T00:01:00Z"; await builder.run(); assert.equal(builder.receipts()[0]!.receipt.builds[0]!.trigger, "owner");
+});
+
+// Contract: arc.md / Triggers. An automatic Build needs four Rarebits. It waits twenty seconds after the latest
+// owner or stop trigger (a burst resets the wait), and at least five minutes after the previous automatic Build.
+// The persisted schedule carries all three rules through a service restart. The reference states these rules with
+// the contract's literal values, independent of the scheduler's constants.
+type ClockEvent = { kind: "trigger" | "other" | "restart" } | { kind: "advance"; ms: number };
+function contractBuilds(events: ClockEvent[]) {
+ let time = 0, items = 0, due: number | undefined, lastAuto = -Infinity; const builds: number[] = [];
+ for (const event of events) {
+  if (event.kind === "advance") time += event.ms;
+  if (event.kind === "other") items++;
+  if (event.kind === "trigger" && ++items >= 4) due = Math.max(time + 20_000, lastAuto + 300_000);
+  // The service ticks after every event; a Build starts at the first tick at or after its due time.
+  if (due !== undefined && time >= due) { builds.push(time); lastAuto = time; due = undefined; }
+ }
+ return builds;
+}
+async function scheduledBuilds(events: ClockEvent[]) {
+ let time = 0, saved: ScheduleState = {}; const items: SourceSnapshot["items"] = [], builds: number[] = [];
+ const current = (): SourceSnapshot => ({ session: "pi:clock", items: structuredClone(items), entries: [], selector: "fixture", sourceVersion: `v${items.length}`, prefixWitness: `p${items.length}`, fingerprint: fingerprint(items) });
+ const builder = { status: () => [], receipts: () => [], request: async () => { builds.push(time); return { outcome: "accepted", buildId: `auto-${builds.length}` }; } };
+ const start = () => automaticSchedule({ builder: builder as any, source: { snapshot: async () => current() }, state: structuredClone(saved), save: state => { saved = structuredClone(state); }, now: () => time });
+ let scheduler = start();
+ for (const event of events) {
+  if (event.kind === "advance") time += event.ms;
+  if (event.kind === "restart") scheduler = start();
+  if (event.kind === "trigger" || event.kind === "other") {
+   items.push({ id: `i${items.length}`, kind: event.kind === "trigger" ? "user" : "compaction", owner: event.kind === "trigger", text: "Synthetic evidence.", t: null });
+   scheduler.observe(current(), true);
+  }
+  await scheduler.tick(true);
+ }
+ return builds;
+}
+const at = (ms: number): ClockEvent => ({ kind: "advance", ms });
+const trigger: ClockEvent = { kind: "trigger" }, other: ClockEvent = { kind: "other" }, restart: ClockEvent = { kind: "restart" };
+test("Arc scheduling property: automatic Builds follow the floor, latest-trigger debounce and cadence across restarts", async () => {
+ const event: fc.Arbitrary<ClockEvent> = fc.oneof(
+  { arbitrary: fc.constant(trigger), weight: 3 }, { arbitrary: fc.constant(other), weight: 1 }, { arbitrary: fc.constant(restart), weight: 1 },
+  { arbitrary: fc.oneof(fc.constantFrom(1, 1_000, 19_999, 20_000, 20_001, 280_000, 299_999, 300_000), fc.integer({ min: 0, max: 400_000 })).map(at), weight: 4 });
+ await checkProperty(fc.asyncProperty(fc.array(event, { maxLength: 40, size: "max" }), async events => {
+  assert.deepEqual(await scheduledBuilds(events), contractBuilds(events));
+ }), { numRuns: 300, examples: [
+  // Item threshold: three triggers never build; the fourth builds exactly twenty seconds later.
+  [[trigger, trigger, trigger, at(300_000), other, trigger, at(19_999), at(1)]],
+  // Burst reset across persisted state: the latest trigger restarts the wait, through two restarts.
+  [[trigger, trigger, trigger, trigger, at(10_000), restart, trigger, restart, at(19_999), at(1)]],
+  // Cadence edge across restart: the next Build waits for five minutes after the previous one.
+  [[trigger, trigger, trigger, trigger, at(20_000), restart, trigger, at(299_999), at(1)]],
+ ] });
+ assert.deepEqual(contractBuilds([trigger, trigger, trigger, trigger, at(20_000), restart, trigger, at(299_999), at(1)]), [20_000, 320_000], "the reference states the cadence edge");
 });

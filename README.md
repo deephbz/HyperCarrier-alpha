@@ -19,11 +19,11 @@ source commit for technical testing.
 - Auto Compact, Cache Goblin, and System Prompt Audit are separate Pi packages.
   See [Architecture](docs/ARCHITECTURE.md) for ownership boundaries.
 
-AmPi is an experimental midway snapshot with live Herdr integration paths.
+AmPi is an experimental midway snapshot with live terminal-carrier (Rex) integration paths.
 Full UX acceptance remains open. Arc cache, boundary, model, command, and
 performance work remains open.
 
-AmPi on main serves Pi Hosts only. The pi-durable node ships on Alpha `release/durable` (v0.2.0-durable.N).
+AmPi on main serves Pi Hosts only. The pi-durable node is frozen on Alpha `release/durable` at v0.2.0-durable.9; that branch gets no new releases.
 
 ## Install and verify
 
@@ -31,7 +31,7 @@ Requirements:
 
 - Node.js 22.19 or newer;
 - macOS or a compatible Unix environment for local process discovery;
-- optional: Pi, Herdr, SSH, and tmux for live Session discovery and control.
+- optional: Pi, Rex, SSH, and tmux for live Session discovery and control.
 
 Clone with its source children, then install and verify:
 
@@ -58,6 +58,10 @@ workspaces, and generated provenance. Read package manifests, Git metadata,
 npm registry data, and the linked GitHub release for current artifact identity.
 Do not infer a package version from this generated checkout.
 
+Alpha is a sanitized projection of a selected HyperCarrier source revision.
+Its generated commit can have a different identity from the source commit;
+`RELEASE-PROVENANCE.json` records the exact source and child revisions.
+
 ## Pi packages
 
 The independent [`@hypercarrier/rarebit`](packages/hc-rarebit/README.md)
@@ -79,8 +83,8 @@ captures a local prompt snapshot for deterministic review.
 
 ## Terminal and local tools
 
-The `config/` directory contains optional Herdr and Ghostty examples. It has
-no runtime state or personal configuration. Follow
+The `config/` directory contains an optional Ghostty example. It has no
+runtime state or personal configuration. Follow
 [`config/README.md`](config/README.md) before copying settings.
 
 [`whereami`](tools/whereami/README.md) is a standalone Python CLI for local
@@ -89,40 +93,12 @@ it before sharing. [`tools/tpm`](tools/tpm/README.md) contains reusable
 procedures for a private Markdown context store. Keep personal policy, source
 inventories, results, and runtime state outside this checkout.
 
-The optional Herdr examples and plugins require Herdr 0.7.5 or newer. The
-recovery CLI requires Python 3.12 or newer and `uv`. Link the plugins from this
-checkout, then inspect the merged configuration:
-
-```sh
-herdr plugin link "$PWD/tools/agent-view-presets"
-herdr plugin enable agent-view-presets
-herdr plugin link "$PWD/tools/rarebit-status"
-herdr plugin enable rarebit-status
-herdr plugin link "$PWD/tools/pi-teams-hierarchy"
-herdr plugin enable pi-teams-hierarchy
-herdr plugin action invoke agent-view-presets.no-teammates
-herdr plugin action invoke rarebit-status.open
-herdr plugin action invoke pi-teams-hierarchy.refresh-all
-herdr config check
-```
-
-Run the recovery CLI:
-
-```sh
-uv run --locked --project tools/herdr-pi-recovery herdr-pi-recovery doctor
-```
-
 See each tool README for its trust boundary and removal steps.
 
-Validate copied configuration without changing your defaults:
+Validate the copied configuration without changing your defaults:
 
 ```sh
-config_dir="$(mktemp -d)"
-mkdir -p "$config_dir/herdr"
-cp config/herdr.example.toml "$config_dir/herdr/config.toml"
-HERDR_CONFIG_PATH="$config_dir/herdr/config.toml" herdr config check
 ghostty +validate-config --config-file="$PWD/config/ghostty.example.config"
-rm -rf "$config_dir"
 ```
 
 ## Contributing

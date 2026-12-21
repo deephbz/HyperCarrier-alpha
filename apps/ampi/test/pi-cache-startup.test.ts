@@ -14,7 +14,7 @@ import { PiHost } from "../src/pi/host.ts";
 import { repairReplicaTail } from "../src/pi/replica-file.ts";
 import { indexEntry, indexText, readIndex } from "../src/pi/copy-index-file.ts";
 import { WorkingSet, workingSetUsage } from "../src/pi/working-set.ts";
-import { fixture as herdrFixture, stopFixture } from "./pi-fixtures.ts";
+import { carrierConfig, carrierEnv, FAKE_CARRIER, fixture as carrierFixture, stopFixture } from "./pi-fixtures.ts";
 import { openWorkingSet } from "../src/pi/working-set-db.ts";
 
 /**
@@ -286,14 +286,16 @@ async function until(frames: any[], sid: number, done: (value: any) => boolean, 
 }
 
 test("startup: saved rows say listing until the first agents list, which places them in the same update", async (t) => {
- const f = herdrFixture();
- // Every Herdr call but the probe waits for the gate, so the agents list arrives only when the test opens it. The
- // probe answers at once: a probe timeout (3 s) would make the agent fall back to a real Herdr on PATH.
- const gate = join(f.dir, "gate"), herdr = join(f.dir, "gated-herdr");
- writeFileSync(herdr, `#!/bin/sh\n[ "$1" = --version ] || while [ ! -e '${gate}' ]; do sleep 0.02; done\nexec '${join(f.dir, "herdr")}' "$@"\n`); chmodSync(herdr, 0o755);
+ const f = carrierFixture();
+ // Every carrier call but the identity check waits for the gate, so the agents list arrives only when the test opens it.
+ const gate = join(f.dir, "gate"), gated = join(f.dir, "gated-carrier.cjs");
+ writeFileSync(gated, `const fs = require("fs"), fake = require(${JSON.stringify(FAKE_CARRIER)});
+const opened = () => new Promise((done) => { const t = setInterval(() => { if (fs.existsSync(${JSON.stringify(gate)})) { clearInterval(t); done(); } }, 20); });
+module.exports = { createCarrier: () => { const real = fake.createCarrier();
+  return new Proxy(real, { get: (t, k) => { const v = t[k]; return typeof v !== "function" || k === "identity" || k === "events" ? v : async (...a) => { await opened(); return v.apply(t, a); }; } }); } };`);
  const config = { id: "fixture", label: "fixture", kind: "pi-local" as const, cacheDir: join(f.dir, "cache"),
-  agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 300, teamsMs: 0 },
-  env: { HOME: f.dir, HERDR_BIN: herdr, FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") } };
+  agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 300, teamsMs: 0, carrierModule: gated },
+  env: { HOME: f.dir, ...carrierEnv(f.dir) } };
  const host = new PiHost(config);
  mkdirSync(host.cacheDir, { recursive: true });
  const copy = join(host.cacheDir, "a.jsonl");

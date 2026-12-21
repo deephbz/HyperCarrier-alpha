@@ -1,70 +1,37 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { after, test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
-import { join } from "node:path";
-import { chromium, webkit, type Browser, type Page } from "playwright";
-import { build } from "vite";
-import react from "@vitejs/plugin-react";
-import { engineSkip } from "./engines.ts";
-import { ENGINES, type Engine } from "./thread-scroll-fixture.ts";
-// @ts-ignore: shared browser discovery is plain ESM.
-import { findChrome } from "../scripts/perf/browser.mjs";
+import { test, type TestContext } from "node:test";
+import type { Page } from "playwright";
+import { component, componentPage, src } from "./component-page.ts";
+import { ENGINE_NAMES as ENGINES, engineSkip, type EngineName as Engine } from "./engines.ts";
 
 declare global {
 	interface Window { probe: { capture: () => unknown; pending: () => number | undefined; render: () => void; events: () => number; extensions: () => number } }
 }
 
-const web = fileURLToPath(new URL("../web", import.meta.url));
-const origin = "http://localhost";
-let bundle: Promise<string> | undefined;
-let chrome: Promise<Browser> | undefined;
-let safari: Promise<Browser> | undefined;
-after(async () => { await (await chrome)?.close(); await (await safari)?.close(); });
 
-async function component(): Promise<string> {
-	const entry = join(web, "pending-capture-test-entry.js");
-	const result = await build({
-		configFile: false, root: web, logLevel: "silent", define: { "process.env.NODE_ENV": JSON.stringify("production") }, plugins: [react(), {
-			name: "pending-capture-test",
-			resolveId: (id) => id === entry ? `\0${entry}` : undefined,
-			load: (id) => id === `\0${entry}` ? `
-				import React, { useLayoutEffect, useRef, useState } from 'react';
-				import { createRoot } from 'react-dom/client';
-				import { flushSync } from 'react-dom';
-				import { useKeepPlace } from ${JSON.stringify(join(web, "src/keep-place.ts"))};
-				function Probe() {
-				  const scroller = useRef(null), pinned = useRef(false), scrollEvents = useRef(0), extensions = useRef(0), [revision, setRevision] = useState(0);
-				  const place = useKeepPlace(scroller, '[data-row]', 'data-row', pinned, 60, () => false);
-				  useLayoutEffect(() => {
-				    const token = place.pendingExtend();
-				    if (token !== undefined && place.completeExtend(token)) extensions.current++;
-				  });
-				  useLayoutEffect(() => { window.probe = { capture: place.capture, pending: place.pendingExtend, render: () => flushSync(() => setRevision(n => n + 1)), events: () => scrollEvents.current, extensions: () => extensions.current }; });
-				  return React.createElement('div', { ref: scroller, onScroll: () => { scrollEvents.current++; place.onScroll(); }, 'data-scroller': '', style: { height: '300px', overflow: 'auto' } },
-				    React.createElement('div', null, ...Array.from({ length: 120 }, (_, i) => React.createElement('div', { 'data-row': String(i), style: { height: '40px' } }, 'row ' + i))),
-				    !pinned.current && React.createElement('button', { role: 'status' }, '↓ 3 new messages')); // Synthetic constant: ThreadView tests prove arrival counts.
-				}
-				createRoot(document.getElementById('root')).render(React.createElement(Probe));
-			` : undefined,
-		}],
-		build: { write: false, minify: false, lib: { entry, formats: ["iife"], name: "PendingCaptureProbe" } },
-	});
-	const output = (Array.isArray(result) ? result[0]! : result) as { output: { type: string; code?: string }[] };
-	return output.output.find((item) => item.type === "chunk")!.code!;
-}
+const PROBE = component("pending-capture", `
+	import React, { useLayoutEffect, useRef, useState } from 'react';
+	import { createRoot } from 'react-dom/client';
+	import { flushSync } from 'react-dom';
+	import { useKeepPlace } from ${src("keep-place.ts")};
+	function Probe() {
+	  const scroller = useRef(null), pinned = useRef(false), scrollEvents = useRef(0), extensions = useRef(0), [revision, setRevision] = useState(0);
+	  const place = useKeepPlace(scroller, '[data-row]', 'data-row', pinned, 60, () => false);
+	  useLayoutEffect(() => {
+	    const token = place.pendingExtend();
+	    if (token !== undefined && place.completeExtend(token)) extensions.current++;
+	  });
+	  useLayoutEffect(() => { window.probe = { capture: place.capture, pending: place.pendingExtend, render: () => flushSync(() => setRevision(n => n + 1)), events: () => scrollEvents.current, extensions: () => extensions.current }; });
+	  return React.createElement('div', { ref: scroller, onScroll: () => { scrollEvents.current++; place.onScroll(); }, 'data-scroller': '', style: { height: '300px', overflow: 'auto' } },
+	    React.createElement('div', null, ...Array.from({ length: 120 }, (_, i) => React.createElement('div', { 'data-row': String(i), style: { height: '40px' } }, 'row ' + i))),
+	    !pinned.current && React.createElement('button', { role: 'status' }, '↓ 3 new messages')); // Synthetic constant: ThreadView tests prove arrival counts.
+	}
+	createRoot(document.getElementById('root')).render(React.createElement(Probe));
+`);
 
 async function open(t: TestContext, engine: Engine): Promise<Page> {
-	const script = await (bundle ??= component());
-	const browser = await (engine === "webkit" ? (safari ??= webkit.launch({ headless: true })) : (chrome ??= chromium.launch({ headless: true, executablePath: findChrome() })));
-	const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
-	t.after(() => page.context().close());
-	await page.route("**/*", (route) => {
-		if (new URL(route.request().url()).origin !== origin) return route.abort();
-		if (new URL(route.request().url()).pathname === "/probe.js") return route.fulfill({ contentType: "text/javascript", body: script });
-		return route.fulfill({ contentType: "text/html; charset=utf-8", body: '<meta charset="utf-8"><div id="root"></div><script src="/probe.js"></script>' });
-	});
-	await page.goto(origin);
+	const { page } = await componentPage(t, { engine, serve: PROBE, timeout: 30_000, styles: false, context: { viewport: { width: 700, height: 500 } } });
 	await page.locator('[data-row="119"]').waitFor();
 	return page;
 }

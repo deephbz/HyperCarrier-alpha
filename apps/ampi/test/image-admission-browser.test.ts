@@ -7,7 +7,6 @@ import { IMAGE_LIMITS } from "@hypercarrier/pi-hc-control/control";
 import { ENGINES, open } from "./resize-edges-fixture.ts";
 import { engineSkip } from "./engines.ts";
 import type { Page, WebSocketRoute } from "playwright";
-// @ts-ignore: browser fixture adapter is plain ESM.
 import { routeFixture } from "../scripts/ux/fixtures.mjs";
 
 const ROUTE = "#/h/devbox/t/pi%3Asess-worker-gui";

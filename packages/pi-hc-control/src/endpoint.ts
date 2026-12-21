@@ -1,6 +1,5 @@
-// @ts-nocheck: plain JavaScript in a .ts file, so Pi's /reload runs new code (jiti transpiles only TypeScript). Typing
-// it is a separate change.
 // Per-Session unix socket and descriptor under <agentDir>/hc-control/.
+// Type annotations only: Node and Pi's jiti both strip them, so the runtime code is plain JavaScript.
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -12,17 +11,38 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import net from "node:net";
+import net, { type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CarrierTarget } from "./observation.ts";
 
 export const SCHEMA = "hc-control/1";
 // sockaddr_un.sun_path is 104 bytes on macOS and 108 on Linux, including NUL.
 export const MAX_SOCKET_PATH_BYTES = 103;
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
+/** One decoded JSON frame in, one reply out. */
+export type FrameHandler = (frame: unknown) => unknown;
+/** A listening transport; `close()` ends every open connection. */
+export type Listener = { close(): Promise<void> };
+/** The descriptor file a client reads to find a Session's socket. */
+export type Descriptor = {
+  schema: typeof SCHEMA;
+  sessionId: string;
+  sessionFile: string | null;
+  pid: number;
+  nonce: string;
+  startedAt: string;
+  version: unknown;
+  socket: string;
+  state?: "reloading";
+  targetStamp?: unknown;
+  deadline?: number;
+  carrierTargets?: CarrierTarget[];
+};
+
 /** Pi's own rule (config.js getAgentDir): PI_CODING_AGENT_DIR, else ~/.pi/agent. */
-export function resolveAgentDir(env = process.env) {
+export function resolveAgentDir(env: NodeJS.ProcessEnv = process.env): string {
   const dir = env.PI_CODING_AGENT_DIR;
   if (dir) return dir === "~" ? homedir() : dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
   return join(homedir(), ".pi", "agent");
@@ -33,7 +53,7 @@ export const controlDir = (agentDir = resolveAgentDir()) => join(agentDir, "hc-c
 const uid = () => (typeof process.getuid === "function" ? process.getuid() : undefined);
 
 /** Create or verify a private directory: real directory, ours, mode 0700. */
-export function ensurePrivateDir(dir) {
+export function ensurePrivateDir(dir: string): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
   if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
@@ -43,10 +63,10 @@ export function ensurePrivateDir(dir) {
   return dir;
 }
 
-const fits = (path) => Buffer.byteLength(path, "utf8") <= MAX_SOCKET_PATH_BYTES;
+const fits = (path: string) => Buffer.byteLength(path, "utf8") <= MAX_SOCKET_PATH_BYTES;
 
 /** Preferred socket path, or a shorter private fallback when it would not fit. */
-export function socketPathFor(dir, sessionId, { tmp = tmpdir() } = {}) {
+export function socketPathFor(dir: string, sessionId: string, { tmp = tmpdir() }: { tmp?: string } = {}): { path: string; dir: string } {
   const name = `${sessionId}.sock`;
   const preferred = join(dir, name);
   if (fits(preferred)) return { path: preferred, dir };
@@ -57,17 +77,17 @@ export function socketPathFor(dir, sessionId, { tmp = tmpdir() } = {}) {
   throw new Error("no socket path fits the platform limit");
 }
 
-export function pidAlive(pid) {
+export function pidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error.code === "EPERM";
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
-export function readDescriptor(path) {
+export function readDescriptor(path: string): Descriptor | undefined {
   try {
     const value = JSON.parse(readFileSync(path, "utf8"));
     return value?.schema === SCHEMA ? value : undefined;
@@ -76,16 +96,16 @@ export function readDescriptor(path) {
   }
 }
 
-const unlinkQuiet = (path) => {
+const unlinkQuiet = (path: string) => {
   try {
     unlinkSync(path);
   } catch {}
 };
 
 /** Remove descriptors (and their sockets) whose process is gone. */
-export function sweepStale(dir) {
-  const removed = [];
-  let names = [];
+export function sweepStale(dir: string): string[] {
+  const removed: string[] = [];
+  let names: string[] = [];
   try {
     names = readdirSync(dir);
   } catch {
@@ -103,13 +123,13 @@ export function sweepStale(dir) {
   return removed;
 }
 
-function serveConnection(socket, handle) {
+function serveConnection(socket: Socket, handle: FrameHandler) {
   let buffer = "";
   socket.setEncoding("utf8");
-  const reply = (value) => {
+  const reply = (value: unknown) => {
     if (!socket.destroyed && socket.writable) socket.write(`${JSON.stringify(value)}\n`);
   };
-  socket.on("data", (chunk) => {
+  socket.on("data", (chunk: string) => {
     buffer += chunk;
     if (buffer.length > MAX_FRAME_BYTES) {
       reply({ id: null, ok: false, error: { code: "too_large", message: "frame exceeds limit" } });
@@ -122,7 +142,7 @@ function serveConnection(socket, handle) {
       const line = buffer.slice(0, newline).trim();
       buffer = buffer.slice(newline + 1);
       if (!line) continue;
-      let frame;
+      let frame: any;
       try {
         frame = JSON.parse(line);
       } catch {
@@ -137,9 +157,9 @@ function serveConnection(socket, handle) {
   socket.on("error", () => {});
 }
 
-export function listenUnix(path, handle) {
+export function listenUnix(path: string, handle: FrameHandler): Promise<Listener> {
   return new Promise((resolve, reject) => {
-    const sockets = new Set();
+    const sockets = new Set<Socket>();
     const server = net.createServer((socket) => {
       sockets.add(socket);
       socket.on("close", () => sockets.delete(socket));
@@ -151,7 +171,7 @@ export function listenUnix(path, handle) {
       server.on("error", () => {});
       resolve({
         close: () =>
-          new Promise((done) => {
+          new Promise<void>((done) => {
             for (const socket of sockets) socket.destroy();
             server.close(() => done());
           }),
@@ -179,6 +199,18 @@ export async function openEndpoint({
   tmp,
   nonce = randomBytes(16).toString("hex"),
   pid = process.pid,
+  carrierTargets = undefined,
+}: {
+  agentDir?: string;
+  sessionId: string;
+  sessionFile?: string | null;
+  version?: unknown;
+  handle: FrameHandler;
+  listen?: (path: string, handle: FrameHandler) => Promise<Listener>;
+  tmp?: string;
+  nonce?: string;
+  pid?: number;
+  carrierTargets?: CarrierTarget[];
 }) {
   if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId))
     throw new Error("sessionId is not a safe file name");
@@ -192,7 +224,7 @@ export async function openEndpoint({
   try {
     chmodSync(socket.path, 0o600);
   } catch {}
-  const descriptor = {
+  const descriptor: Descriptor = {
     schema: SCHEMA,
     sessionId,
     sessionFile: sessionFile ?? null,
@@ -201,6 +233,8 @@ export async function openEndpoint({
     startedAt: new Date().toISOString(),
     version,
     socket: socket.path,
+    // Where this process runs (observation.ts carrierTargetsFrom), so a reader joins carrier targets without a socket call.
+    ...(carrierTargets ? { carrierTargets } : {}),
   };
   const descriptorPath = join(dir, `${sessionId}.json`);
   const temporary = `${descriptorPath}.${nonce}.tmp`;
@@ -223,12 +257,12 @@ export async function openEndpoint({
     descriptor,
     descriptorPath,
     socketPath: socket.path,
-    async close({ reloading = undefined } = {}) {
+    async close({ reloading = undefined }: { reloading?: { targetStamp?: unknown; deadline: number } } = {}) {
       if (closed) return;
       closed = true;
       process.off("exit", onExit);
       if (reloading && owned()) {
-        const held = { ...descriptor, state: "reloading", targetStamp: reloading.targetStamp ?? null, deadline: reloading.deadline };
+        const held: Descriptor = { ...descriptor, state: "reloading", targetStamp: reloading.targetStamp ?? null, deadline: reloading.deadline };
         writeFileSync(temporary, `${JSON.stringify(held)}\n`, { mode: 0o600 });
         renameSync(temporary, descriptorPath);
         unlinkQuiet(socket.path);

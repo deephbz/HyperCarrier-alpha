@@ -1,56 +1,34 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { after, test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
-import { chromium, webkit, type Browser, type Page } from "playwright";
-import { loadBudget, PAGE_LOAD_MS } from "./page-load.ts";
-import { build } from "vite";
-import react from "@vitejs/plugin-react";
-// @ts-ignore: shared browser discovery is plain ESM.
-import { findChrome } from "../scripts/perf/browser.mjs";
-import { engineSkip } from "./engines.ts";
-import { catchAllRoute } from "./catch-all-route.ts";
+import { test, type TestContext } from "node:test";
+import type { Page, WebSocketRoute } from "playwright";
+import { PAGE_LOAD_MS } from "./page-load.ts";
+import { engineSkip, ENGINE_NAMES, type EngineName as Engine } from "./engines.ts";
+import { component, componentPage, src } from "./component-page.ts";
 
 // Display units (web/src/display.ts) and the sites that convert between them, in Chromium and WebKit with the real
 // ThreadView, Composer, QuoteSelection, RarebitView and stylesheets; only the hub is a script on the page's WebSocket.
 // AmPi sets the display size with CSS `zoom` on the page and on its regions. The owner runs overall 130 %.
 
-const web = fileURLToPath(new URL("../web", import.meta.url));
-const ORIGIN = "http://localhost";
 const THREAD = "pi:s1";
 const HOST = { id: "devbox", link: "devbox", label: "devbox", kind: "pi-local", status: "connected" };
 
-async function componentBundle(): Promise<{ script: string; css: string }> {
-	const entry = join(web, "display-units-test-entry.js");
-	const result = await build({
-		configFile: false, root: web, logLevel: "silent", define: { "process.env.NODE_ENV": JSON.stringify("production") }, plugins: [react(), {
-			name: "display-units-test",
-			resolveId: (id) => id === entry ? `\0${entry}` : undefined,
-			load: (id) => id === `\0${entry}` ? `
-				import React from 'react';
-				import { createRoot } from 'react-dom/client';
-				import * as display from ${JSON.stringify(join(web, "src/display.ts"))};
-				import { ThreadView } from ${JSON.stringify(join(web, "src/components/ThreadView.tsx"))};
-				import { RarebitView } from ${JSON.stringify(join(web, "src/views/rarebit/View.tsx"))};
-				const h = React.createElement;
-				window.display = display;
-				const summary = { control: true, id: ${JSON.stringify(THREAD)}, title: 'Units', createdAt: 0, updatedAt: 0, kind: 'thread', activity: 'idle', queued: 0, costUsd: 0 };
-				const pane = window.PANE === 'thread'
-					? h('div', { className: 'main-slot', style: { height: '600px' } }, h(ThreadView, { host: 'devbox', threadId: ${JSON.stringify(THREAD)}, summary, models: [], panel: undefined, setPanel() {} }))
-					: window.PANE === 'rarebit'
-						? h('div', { className: 'panel-slot', 'data-region': 'panel', style: { height: '500px', display: 'flex', flexDirection: 'column' } }, h(RarebitView, { host: 'devbox', threadId: ${JSON.stringify(THREAD)} }))
-						: null;
-				if (pane) createRoot(document.getElementById('root')).render(pane);
-			` : undefined,
-		}],
-		build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, formats: ["iife"], name: "DisplayUnitsTest" } },
-	});
-	const output = (Array.isArray(result) ? result[0]! : result) as { output: { type: string; fileName: string; code?: string; source?: string | Uint8Array }[] };
-	const css = output.output.filter((item) => item.fileName.endsWith(".css")).map((item) => String(item.source)).join("\n");
-	return { script: output.output.find((item) => item.type === "chunk")!.code!, css };
-}
+const DISPLAY = component("display-units", `
+	import React from 'react';
+	import { createRoot } from 'react-dom/client';
+	import * as display from ${src("display.ts")};
+	import { ThreadView } from ${src("components/ThreadView.tsx")};
+	import { RarebitView } from ${src("views/rarebit/View.tsx")};
+	const h = React.createElement;
+	window.display = display;
+	const summary = { control: true, id: ${JSON.stringify(THREAD)}, title: 'Units', createdAt: 0, updatedAt: 0, kind: 'thread', activity: 'idle', queued: 0, costUsd: 0 };
+	const pane = window.PANE === 'thread'
+		? h('div', { className: 'main-slot', style: { height: '600px' } }, h(ThreadView, { host: 'devbox', threadId: ${JSON.stringify(THREAD)}, summary, models: [], panel: undefined, setPanel() {} }))
+		: window.PANE === 'rarebit'
+			? h('div', { className: 'panel-slot', 'data-region': 'panel', style: { height: '500px', display: 'flex', flexDirection: 'column' } }, h(RarebitView, { host: 'devbox', threadId: ${JSON.stringify(THREAD)} }))
+			: null;
+	if (pane) createRoot(document.getElementById('root')).render(pane);
+`);
 
 const view = () => ({ conversationId: "s1", hiddenBefore: false, entries: [
 	{ id: "e0", kind: "assistant", blocks: [{ type: "text", text: "First selected paragraph." }] },
@@ -64,31 +42,13 @@ const rarebit = (n: number) => ({
 	diagnosis: { session: kinds, live: kinds, entries: n, ms: 1 }, selector: "default", revision: n, more: false, sourceVersion: `v${n}`,
 });
 
-const ENGINES = { chromium: () => chromium.launch({ headless: true, executablePath: findChrome() }), webkit: () => webkit.launch({ headless: true }) };
-type Engine = keyof typeof ENGINES;
-const browsers: Partial<Record<Engine, Promise<Browser>>> = {};
-let bundle: ReturnType<typeof componentBundle> | undefined;
-after(async () => { for (const browser of Object.values(browsers)) await (await browser)?.close(); });
 
 /** The display: overall is the page zoom; region zooms one `[data-region]`, as App.tsx applies `ampi.display`. */
 type Display = { name: string; overall: number; region?: number };
 const DISPLAYS: Display[] = [{ name: "100 %", overall: 1 }, { name: "overall 130 %", overall: 1.3 }, { name: "region 120 %", overall: 1, region: 1.2 }, { name: "overall 130 % and region 120 %", overall: 1.3, region: 1.2 }];
 
 async function open(t: TestContext, engine: Engine, pane: "thread" | "rarebit" | "none", display?: Display, region?: string): Promise<Page> {
-	const { script, css: bundled } = await (bundle ??= componentBundle());
-	const browser = await (browsers[engine] ??= ENGINES[engine]());
-	const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
-	t.after(() => page.context().close());
-	page.setDefaultTimeout(3000);
-	loadBudget(page);
-	const css = readFileSync(join(web, "src/styles.css"), "utf8");
-	await catchAllRoute(page, ORIGIN, (route) => {
-		const url = new URL(route.request().url());
-		if (url.pathname === "/component.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: script });
-		if (url.pathname === "/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<meta charset="utf-8"><style>${css}\n${bundled}</style><div id="root"></div><script>window.PANE = ${JSON.stringify(pane)}</script><script src="/component.js"></script>` });
-		return route.abort();
-	});
-	await page.routeWebSocket("**/ws", (client) => {
+	const hub = (client: WebSocketRoute) => {
 		const send = (frame: unknown) => client.send(JSON.stringify(frame));
 		send({ t: "hosts", hosts: [HOST] });
 		client.onMessage((message) => {
@@ -98,8 +58,8 @@ async function open(t: TestContext, engine: Engine, pane: "thread" | "rarebit" |
 			else if (frame.t === "sub") send({ t: "snap", sid: frame.sid, value: frame.topic?.kind === "threads" ? { threads: {} } : {} });
 			else if (frame.t === "req" || frame.t === "hub") send({ t: "res", id: frame.id, ok: false, error: { code: "unsupported", message: "not in this test" } });
 		});
-	});
-	await page.goto(`${ORIGIN}/`);
+	};
+	const { page } = await componentPage(t, { engine, serve: DISPLAY, timeout: 3000, context: { viewport: { width: 1000, height: 700 } }, globals: { PANE: pane }, hub });
 	if (pane === "thread") await page.locator('[data-entry="e0"]').waitFor({ timeout: PAGE_LOAD_MS });
 	if (pane === "rarebit") await page.locator("[data-rarebit=r39]").waitFor({ timeout: PAGE_LOAD_MS });
 	if (display) await page.evaluate(([display, region]) => {
@@ -113,7 +73,7 @@ async function open(t: TestContext, engine: Engine, pane: "thread" | "rarebit" |
 const frames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 const near = (actual: number, expected: number, what: string, within = 1) => assert.ok(Math.abs(actual - expected) <= within, `${what}: ${actual.toFixed(4)} vs ${expected.toFixed(4)}`);
 
-for (const engine of Object.keys(ENGINES) as Engine[]) {
+for (const engine of ENGINE_NAMES) {
 	test(`display units (${engine}): scaleOf, toCss and toScreen at zoom 1, 0.8 and 1.3, in a region and a grid column`, { skip: engineSkip(engine) }, async (t) => {
 		const page = await open(t, engine, "none");
 		for (const zoom of [1, 0.8, 1.3]) {

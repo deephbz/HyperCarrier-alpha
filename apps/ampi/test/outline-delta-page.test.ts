@@ -8,14 +8,14 @@ import { chromium, type Page } from "playwright";
 import { loadBudget, PAGE_LOAD_MS } from "./page-load.ts";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
-// @ts-ignore: shared browser discovery is plain ESM.
 import { findChrome } from "../scripts/perf/browser.mjs";
 import type { ThreadOutline } from "../src/shared/protocol.ts";
-import { heldOf, hostReply, replyBytes, type OutlineReply } from "./outline-delta.ts";
+import { outlineSince } from "../src/shared/outline-delta.ts";
+import { heldOf, replyBytes, type OutlineReply } from "./outline-delta.ts";
 
 // The page half of the outline delta (outline-task.md): the real ThreadView and its outline hook against a fixture
-// Host. The fixture answers as a delta Host (helper `hostReply`) or as an old Host (always the full outline), and it
-// counts every thread.outline request, the requests in flight and the reply bytes.
+// Host. The fixture answers with the Host's outlineSince over its Session model, and it counts every thread.outline
+// request, the requests in flight and the reply bytes. The merge rule itself is a property (outline-delta.property.test.ts).
 // BYTE BOUND: as in pi-outline-delta.test.ts, a reply that adds no prompt fits in 512 B. The held outline has 300
 // prompts with 120-character first lines, so one full reply is ~40 KB.
 const BOUND = 512;
@@ -68,14 +68,13 @@ class Session {
 	}
 }
 
-type Host = "delta" | "old";
 type Hold = (args: Record<string, unknown>, reply: () => void) => boolean;
 
 let bundle: Promise<string> | undefined;
 let chrome: ReturnType<typeof chromium.launch> | undefined;
 after(async () => { await (await chrome)?.close(); });
 
-async function open(t: { after: (fn: () => unknown) => void }, host: Host, session: Session) {
+async function open(t: { after: (fn: () => unknown) => void }, session: Session) {
 	const script = await (bundle ??= componentScript());
 	const browser = await (chrome ??= chromium.launch({ headless: true, executablePath: findChrome() }));
 	const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
@@ -103,7 +102,7 @@ async function open(t: { after: (fn: () => unknown) => void }, host: Host, sessi
 				// The reply is computed when sent, from the Session as it is then: a held request answers a moved Session.
 				const reply = () => {
 					const full = session.outline();
-					let value: OutlineReply = host === "old" ? full : hostReply(full, f.args ?? {});
+					let value: OutlineReply = outlineSince(full, f.args?.known, () => true);
 					if (override) { value = override(value); override = undefined; }
 					stats.inFlight--; stats.bytes.push(replyBytes(value));
 					send({ t: "res", id: f.id, ok: true, value });
@@ -138,7 +137,7 @@ const frame = (page: Page) => page.evaluate(() => new Promise((resolve) => reque
 
 test("outline delta page: a steady stream of non-prompt entries costs at most the byte bound per reply, one request in flight and one per version", async (t) => {
 	const session = new Session(300);
-	const p = await open(t, "delta", session);
+	const p = await open(t, session);
 	const first = p.stats.requests;
 	assert.ok(p.stats.bytes[0]! > 40 * BOUND, `setup: the first reply is the full outline (${p.stats.bytes[0]} B)`);
 	const VERSIONS = 12;
@@ -154,30 +153,9 @@ test("outline delta page: a steady stream of non-prompt entries costs at most th
 	assert.ok(p.stats.requests - first <= VERSIONS, `at most one request per new version: ${p.stats.requests - first} requests for ${VERSIONS} versions`);
 });
 
-test("outline delta page: a new prompt in the stream adds exactly that prompt", async (t) => {
-	const session = new Session(300);
-	const p = await open(t, "delta", session);
-	const first = p.stats.requests;
-	session.nonUser(); session.prompt(); session.nonUser(); p.publish();
-	await shows(p.page, session, "after one prompt");
-	const added = replyBytes(session.users.at(-1));
-	const later = p.stats.bytes.slice(first);
-	assert.ok(later.every((b) => b <= BOUND + added), `each reply fits ${BOUND + added} B; the replies were ${JSON.stringify(later)} B`);
-});
-
-test("outline delta page: an old Host's reply without a base is applied as the full outline", async (t) => {
-	const session = new Session(300);
-	const p = await open(t, "old", session);
-	session.nonUser(); session.prompt(); p.publish();
-	await shows(p.page, session, "old Host, one prompt");
-	// The old Host's branch change: the outline shrinks, and the full reply replaces it.
-	session.users = session.users.slice(0, 250); session.nonUser(); p.publish();
-	await shows(p.page, session, "old Host, branch change");
-});
-
 test("outline delta page: a delta on a base the page does not hold is discarded, and the page asks once without held state", async (t) => {
 	const session = new Session(300);
-	const p = await open(t, "delta", session);
+	const p = await open(t, session);
 	const first = p.stats.requests;
 	p.overrideNext((reply) => ({ ...reply, users: [], base: "v-not-held" }));
 	session.nonUser(); p.publish();
@@ -193,7 +171,7 @@ test("outline delta page: a delta on a base the page does not hold is discarded,
 
 test("outline delta page: a reconnect re-asks once on the next connected signal", async (t) => {
 	const session = new Session(300);
-	const p = await open(t, "delta", session);
+	const p = await open(t, session);
 	// The request for the next version is in flight when the connection drops; its reply never arrives.
 	let lost = false;
 	p.holdNext(() => { lost = true; return true; });
@@ -215,7 +193,7 @@ test("outline delta page: a reconnect re-asks once on the next connected signal"
 
 test("outline delta page: a branch replaced while a request is in flight, whose reply carries the new version, leaves the strip usable with no further request", async (t) => {
 	const session = new Session(300);
-	const p = await open(t, "delta", session);
+	const p = await open(t, session);
 	const first = p.stats.requests;
 	// Request R for a continuing version is held; the branch is then replaced before R's reply leaves the Host.
 	let held: (() => void) | undefined;

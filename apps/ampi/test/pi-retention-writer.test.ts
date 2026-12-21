@@ -9,7 +9,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { WorkingSet } from "../src/pi/working-set.ts";
 import type { Source } from "../src/pi/working-set-types.ts";
 import { Browser } from "./helpers.ts";
-import { fixture, replaceFile, stopFixture } from "./pi-fixtures.ts";
+import { carrierConfig, carrierEnv, fixture, replaceFile, stopFixture } from "./pi-fixtures.ts";
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const line = (o: unknown) => JSON.stringify(o) + "\n";
 function gate() { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; }
@@ -72,7 +72,7 @@ async function hostFixture(t: { after(fn: () => unknown): void }) {
  const f = fixture(); const old = "2026-01-01T00:00:00Z";
  writeFileSync(f.sessionA, header("sess-a", old) + message("e0", null, "retention evidence", old));
  writeFileSync(f.sessionB, header("sess-b", old) + message("e0", null, "live evidence", old));
- const hub = new Hub({ hosts: [{ id: "fixture", label: "fixture", kind: "pi-local", cacheDir: join(f.dir, "cache"), agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 150, teams: false }, env: { HOME: f.dir, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") } }] }, { token: "c".repeat(64) });
+ const hub = new Hub({ hosts: [{ id: "fixture", label: "fixture", kind: "pi-local", cacheDir: join(f.dir, "cache"), agentConfig: { ...carrierConfig, agentDir: f.agentDir, pollMs: 30, discoverMs: 150, teams: false }, env: { HOME: f.dir, ...carrierEnv(f.dir) } }] }, { token: "c".repeat(64) });
  const port = await hub.listen(0); const browser = await Browser.open(port, undefined, `ampi_k_${port}=${"c".repeat(64)}`);
  t.after(async () => { browser.ws.close(); await hub.close(); await stopFixture(f); rmSync(f.dir, { recursive: true, force: true }); });
  const threads = browser.sub("fixture", { kind: "threads" });

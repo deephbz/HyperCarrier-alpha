@@ -102,6 +102,12 @@ export function hashRoute(): Route {
 	return parseRoute(location.hash);
 }
 
+/** The event that opens the Session palette with a query (App listens); a reference that resolves to nothing offers it. */
+export const FIND_SESSIONS = "ampi:find-sessions";
+export function findSessions(query: string): void {
+	window.dispatchEvent(new CustomEvent(FIND_SESSIONS, { detail: query }));
+}
+
 export function go(host?: string, thread?: string, opts: { entry?: string; panel?: string } = {}): void {
 	if (thread) perfMark("switch-start");
 	navigate(host ? (thread ? href.thread(host, thread, opts) : `#/h/${encodeURIComponent(host)}`) : "#/");

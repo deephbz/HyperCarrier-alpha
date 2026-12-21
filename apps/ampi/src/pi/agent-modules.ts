@@ -14,7 +14,16 @@ export function inlineModule(url: string): string {
 	return `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
 }
 
-/** The agent config entries that carry its modules (remote-agent.cjs `cfg.autoCompactResolve`). */
-export function agentModules(): { autoCompactResolve: string } {
-	return { autoCompactResolve: inlineModule(import.meta.resolve("@hypercarrier/hc-auto-compact/resolve")) };
+/**
+ * The carrier seam's CommonJS sources by file name (remote-agent.cjs `cfg.carrierModules`): carrier.cjs and its Rex
+ * implementation. The agent loads them with a `require` that resolves `./name` among them.
+ */
+export const CARRIER_FILES = ["carrier.cjs", "carrier-rex.cjs"] as const;
+export function carrierModules(): Record<string, string> {
+	return Object.fromEntries(CARRIER_FILES.map((name) => [name, readFileSync(fileURLToPath(new URL(`./${name}`, import.meta.url)), "utf8")]));
+}
+
+/** The agent config entries that carry its modules (remote-agent.cjs `cfg.autoCompactResolve`, `cfg.carrierModules`). */
+export function agentModules(): { autoCompactResolve: string; carrierModules: Record<string, string> } {
+	return { autoCompactResolve: inlineModule(import.meta.resolve("@hypercarrier/hc-auto-compact/resolve")), carrierModules: carrierModules() };
 }

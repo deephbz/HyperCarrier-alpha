@@ -3,19 +3,38 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { answer, done, evidence, initial, setup, sleep, waitFor } from "./arc-v2-fixture.ts";
 
+const iso = (ms: number) => new Date(ms).toISOString();
+
 // Contract: arc.md / Triggers / Debounce, ARC_FLOOR, auto defaults.
 // Detect premature calls, missing stop/owner triggers, and one Build per event instead of trailing debounce.
-test("Arc v2: automatic Build needs four Rarebits and waits twenty seconds after the latest trigger", { timeout: 45_000 }, async t => {
-	const h = await setup(t, { entries: initial.slice(0, 2), omitSettings: true });
-	await sleep(1000); assert.equal(h.starts().length, 0, "below the floor");
+// The service runs on a virtual clock: it polls and schedules only when the test advances it, in 2 s poll steps.
+// The trigger rules and their edges are a property in arc-core.test.ts; this case proves the service wiring.
+test("Arc v2: automatic Build needs four Rarebits and waits twenty seconds after the latest trigger", { timeout: 30_000 }, async t => {
+	const h = await setup(t, { entries: initial.slice(0, 2), omitSettings: true, virtualTime: true });
+	// Each advance runs one service scan. A test waits for that scan's visible effect, or awaits scanned() for a
+	// "nothing happened" check, before the next advance, so no scan observes a later append at a stale time.
+	await h.advance(30_000);
+	await h.scanned(); assert.equal(h.starts().length, 0, "below the floor");
 	h.append(evidence("u2"), evidence("a2", "assistant"));
-	await sleep(12_000); assert.equal(h.starts().length, 0, "stop is debounced");
-	const ownerAt = Date.now(); h.append(evidence("u3"));
-	await sleep(12_000); assert.equal(h.starts().length, 0, "owner reply resets debounce");
-	await waitFor(() => h.starts().length > 0, "one automatic Build after debounce", 12_000);
-	assert.ok(h.starts()[0]!.at - ownerAt >= 19_500, "no earlier than twenty seconds, allowing poll jitter");
+	const stop = await h.advance(2_000);
+	await h.browser.until<any>(h.sid, v => v.status.nextAt === iso(stop.now + 20_000));
+	await h.advance(12_000);
+	await h.scanned(); assert.equal(h.starts().length, 0, "stop is debounced");
+	h.append(evidence("u3"));
+	const owner = await h.advance(2_000), deadline = owner.now + 20_000;
+	await h.browser.until<any>(h.sid, v => v.status.nextAt === iso(deadline));
+	assert.equal(h.starts().length, 0, "owner reply resets debounce");
+	// The last poll before the deadline completes its scan and starts nothing; only the next poll starts the Build.
+	// This check is independent of the displayed deadline: an early dispatch with a correct nextAt fails here.
+	const last = await h.advance(18_000);
+	assert.equal(last.now, deadline - 2_000);
+	await h.scanned();
+	assert.equal(h.starts().length, 0, "no Build at the last poll before the deadline");
+	assert.ok(Object.values(h.schedule()).some(s => s.pending?.trigger === "owner" && s.pending.at === deadline), "the owner trigger is still pending");
+	await h.advance(2_000);
 	const v = await h.browser.until<any>(h.sid, v => v.status.state === "idle" && v.receipt?.asOf === "u3");
 	assert.equal(v.receipt.builds[0].trigger, "owner");
+	assert.equal(v.receipt.builds[0].startedAt, iso(deadline), "the Build starts at the first poll twenty seconds after the owner reply");
 	assert.equal(h.starts().length, 1);
 });
 
@@ -60,25 +79,30 @@ test("Arc v2: turning automatic Builds off during a Build drops its pending auto
 
 // Contract: arc.md / Triggers / pending flag and one Build per Session.
 // Detect concurrent Builds of one Session and lost/coalesced triggers while a model call is running.
-test("Arc v2: triggers during a manual Build coalesce into one pending automatic Build", { timeout: 40_000 }, async t => {
-	const h = await setup(t, { arc: { auto: true } });
+// The service runs on a virtual clock, advanced in 2 s poll steps.
+test("Arc v2: triggers during a manual Build coalesce into one pending automatic Build", { timeout: 30_000 }, async t => {
+	const h = await setup(t, { arc: { auto: true }, virtualTime: true });
 	const gate = h.gate("pending-release");
 	h.plan([{ answer: answer(), gate }, { answer: answer() }]);
-	const started = Date.now();
 	await h.browser.req("devbox", "view.arc.build", { threadId: "pi:sess-a" });
 	await waitFor(() => h.starts().length === 1, "held manual Build");
 	h.append(evidence("u3"), evidence("a3", "assistant"), evidence("u4"));
 	await h.browser.until<any>(h.sid, v => v.status.state === "building");
-	await sleep(1000); assert.equal(h.starts().length, 1, "the pending flag cannot start a parallel Build");
+	const observed = await h.advance(30_000);
+	await h.scanned(); assert.equal(h.starts().length, 1, "the pending flag cannot start a parallel Build");
 	h.release(gate);
-	await h.browser.until<any>(h.sid, v => v.receipt?.asOf === "u4", 28_000);
+	await h.browser.until<any>(h.sid, v => v.status.state === "queued" && v.status.nextAt === iso(observed.now + 20_000));
+	await h.advance(20_000);
+	const v = await h.browser.until<any>(h.sid, v => v.status.state === "idle" && v.receipt?.asOf === "u4");
 	assert.equal(h.starts().length, 2, "three triggers become one follow-up");
-	assert.ok(h.starts()[1]!.at >= started);
-	await sleep(1000); assert.equal(h.starts().length, 2, "no third Build for the coalesced events");
+	assert.equal(v.receipt.builds.at(-1).startedAt, iso(observed.now + 20_000), "the follow-up waits for the debounce of the latest trigger");
+	await h.advance(30_000);
+	await h.scanned(); assert.equal(h.starts().length, 2, "no third Build for the coalesced events");
 });
 
 // Contract: arc.md / Triggers: Sessions build independently within Host admission.
 // Detect an Arc-local slot count that makes one Session's Build wait for another's.
+// Real-timer smoke case: the production poll interval and twenty-second debounce drive automatic Builds end to end.
 test("Arc v2: automatic Builds of different Sessions run in parallel", { timeout: 42_000 }, async t => {
 	const h = await setup(t, { arc: { auto: true }, entries: initial.slice(0, 2) });
 	const gate = h.gate("parallel-release");
@@ -93,16 +117,23 @@ test("Arc v2: automatic Builds of different Sessions run in parallel", { timeout
 	assert.equal(max, 3);
 });
 
-// The service scheduler owns the clock. arc-service-adapters.test.ts verifies
-// five-minute cadence and burst coalescing with its injected Host clock.
+// The service scheduler owns the clock. The scheduler property in arc-core.test.ts verifies the floor,
+// burst debounce and five-minute cadence with an injected clock.
 
 // Contract: arc.md / Triggers: a manual Build starts at once and joins a running Build of its own Session.
 // Detect manual work that waits behind other Sessions, and duplicate Builds of one Session.
-test("Arc v2: manual Builds start at once beside automatic Builds and join their own Session's Build", { timeout: 45_000 }, async t => {
-	const h = await setup(t, { arc: { auto: true }, entries: initial.slice(0, 2) });
+// The service runs on a virtual clock, advanced in 2 s poll steps.
+test("Arc v2: manual Builds start at once beside automatic Builds and join their own Session's Build", { timeout: 30_000 }, async t => {
+	const h = await setup(t, { arc: { auto: true }, entries: initial.slice(0, 2), virtualTime: true });
 	const gate = h.gate("all-release"); h.plan([{ answer: answer(), gate }]);
+	// No scan may be in flight when the Sessions appear, so the next poll observes them at its own time.
+	await h.scanned();
 	h.writeSession("c", initial); h.writeSession("d", initial); h.writeSession("e", initial.slice(0, 2));
-	await waitFor(() => h.starts().length === 2, "two held automatic calls", 28_000);
+	const c = h.browser.sub("devbox", { kind: "view", view: "arc", threadId: "pi:c" });
+	const observed = await h.advance(2_000);
+	await h.browser.until<any>(c, v => v.status.state === "queued" && v.status.nextAt === iso(observed.now + 20_000));
+	await h.advance(20_000);
+	await waitFor(() => h.starts().length === 2, "two held automatic calls");
 	const manualAt = Date.now();
 	await h.browser.req("devbox", "view.arc.build", { threadId: "pi:sess-a" });
 	await h.browser.req("devbox", "view.arc.build", { threadId: "pi:e" });

@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-// @ts-ignore: the deploy scripts are plain ESM.
 import { STAMP, webDistCurrent, writeStamp } from "../scripts/web-inputs.mjs";
 
 // Demo and verify hubs serve web/dist as it is. The bundle also imports src/shared and src/pi/views, so a check of

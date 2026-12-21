@@ -1,12 +1,12 @@
-// The sidebar section of a Host source (D15): Sessions arranged the way Herdr arranges them (workspace → tab → pane),
-// with a Team's lead and its workers as a thread and its subthreads. Herdr's layout is auxiliary data; the Session's
-// identity is its Host plus its Session ID, so a Session without a pane still shows, under "Not in a pane". Another
+// The sidebar section of a Host source (D15): Sessions arranged the way the carrier arranges them (session → window → pane),
+// with a Team's lead and its workers as a thread and its subthreads. The carrier's layout is auxiliary data; the Session's
+// identity is its Host plus its Session ID, so a Session without a pane still shows, under "Not in a block" (the carrier's target noun). Another
 // Host kind keeps this section and fills its sidebar slot (HostKindUi.sidebar in shell-slots.ts).
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ThreadSummary } from "../../../src/shared/protocol.ts";
 import { type HostState, useNow } from "../client.ts";
-import { hostKind } from "../host-kinds.ts";
+import { hostKind, PI_TARGET } from "../host-kinds.ts";
 import { kindUi } from "../shell-slots.ts";
 import type { HostThreads } from "./Sidebar.tsx";
 import { LinkNotes, ThreadRow } from "./SidebarRows.tsx";
@@ -22,7 +22,7 @@ function staleReadsNote({ reopened, behind, refused }: NonNullable<HostThreads["
 	return `Stale cache reads: ${parts.join(", ")}. The hub log names each one.`;
 }
 
-/** Keep Herdr order and Team nesting while rendering every Session in the Host group. */
+/** Keep carrier order and Team nesting while rendering every Session in the Host group. */
 function SessionRows({ list, host, active, expandedLeaders, toggleLeader, parentNavId }: { list: ThreadSummary[]; host: string; active?: string; expandedLeaders: Set<string>; toggleLeader: (id: string) => void; parentNavId: string }) {
 	const rows = projectTeamRows(list, expandedLeaders);
 	return <>
@@ -157,7 +157,7 @@ export function PiHostSection({ data, hosts, route }: { data: HostThreads; hosts
 				<div data-group="unplaced">
 					<button className="row group-row" onClick={() => toggle("unplaced")} data-nav-row data-nav-id="unplaced" tabIndex={-1} data-sidebar-toggle="unplaced" aria-expanded={!collapsed.unplaced}>
 						<span className="twisty">{collapsed.unplaced ? "▸" : "▾"}</span>
-						<span className="title group-label">{data.listing ? "Not placed yet" : (ui.unplacedLabel ?? "Not in a pane")} ({unplaced.length.toLocaleString()})</span>
+						<span className="title group-label">{data.listing ? "Not placed yet" : (ui.unplacedLabel ?? `Not in a ${PI_TARGET}`)} ({unplaced.length.toLocaleString()})</span>
 					</button>
 					{!collapsed.unplaced && <SessionRows list={unplaced} host={host.link} active={route.host === host.link ? route.thread : undefined} expandedLeaders={expandedLeaders} toggleLeader={toggleLeader} parentNavId="unplaced" />}
 				</div>

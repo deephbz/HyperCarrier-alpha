@@ -1,14 +1,14 @@
-// Herdr's workspace → tab → pane order as sidebar groups (PiSidebar.tsx). Another Host kind can send the same layout
+// The carrier's group → window → pane order (CarrierLayout) as sidebar groups (PiSidebar.tsx). Another Host kind can send the same layout
 // shape and name each row's pane itself (HostKindUi.sidebar.paneOf).
 
-import type { HerdrLayout, ThreadSummary } from "../../../src/shared/protocol.ts";
+import type { CarrierLayout, ThreadSummary } from "../../../src/shared/protocol.ts";
 
 export type Group = { key: string; label: string; rows: ThreadSummary[] };
 
-const herdrPane = (t: ThreadSummary) => t.location?.pane;
+const carrierPane = (t: ThreadSummary) => t.location?.pane;
 
-/** Orders a Host's Sessions by Herdr's layout. Pure, so the sidebar's order is testable without a browser. */
-export function arrangeByLayout(data: { threads: ThreadSummary[]; layout?: HerdrLayout }, paneOf: (t: ThreadSummary) => string | undefined = herdrPane): { groups: Group[]; unplaced: ThreadSummary[] } {
+/** Orders a Host's Sessions by the carrier's layout. Pure, so the sidebar's order is testable without a browser. */
+export function arrangeByLayout(data: { threads: ThreadSummary[]; layout?: CarrierLayout }, paneOf: (t: ThreadSummary) => string | undefined = carrierPane): { groups: Group[]; unplaced: ThreadSummary[] } {
 	const byPane = new Map<string, ThreadSummary[]>();
 	const unplaced: ThreadSummary[] = [];
 	for (const t of data.threads) {
@@ -35,7 +35,7 @@ export function arrangeByLayout(data: { threads: ThreadSummary[]; layout?: Herdr
 			if (rows.length) groups.push({ key: `${w.id}/${tab.id}`, label: groupLabel(w.label ?? w.id, tab.label ?? tab.id), rows });
 		}
 	}
-	// A pane the layout does not list yet (a race between Herdr calls) still shows, grouped by its own labels.
+	// A pane the layout does not list yet (a race between carrier reads) still shows, grouped by its own labels.
 	const rest = data.threads.filter((t) => paneOf(t) && !seen.has(t.id));
 	for (const t of rest) {
 		const key = `${t.location?.workspace}/${t.location?.tab}`;

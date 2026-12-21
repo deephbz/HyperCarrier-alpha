@@ -33,7 +33,19 @@ native compaction, regardless of the selected method.
   or `aborted` is excluded. The planner carries needed extension content into
   its summary. For content a tool can read again, it keeps the tool and the
   recovery ID.
-  `keepset` also assembles selected tool output and a dropped-output index.
+  `keepset` also assembles selected tool output. The installed summary runs:
+  working-state summary, handoff record (background only), kept tool output
+  (`keepset` only), conversation record, then dropped calls. The dropped
+  section says the calls already ran and their effects persist: a read-only
+  call shows a result again, and a mutating call is not rerun to recover its
+  output. It gives the count and at most 10 dropped calls, newest last, one
+  line of at most 200 characters each: label, tool, clipped arguments, size,
+  and `error` when the result was an error. Calls that can change state come
+  first: every tool except the read-only `read`, `grep`, `find` and `ls`
+  outranks a read, and a newer call outranks an older one of its class. So an
+  `edit` or `git commit` stays listed while newer reads fill the window. It
+  names how many calls it omits, and how many of them are read-only, and
+  never includes their output. The list is bounded at 10 calls.
 - `execution`: `foreground` requests a planning turn in the live conversation.
   The model calls `compaction_plan({summary, keep})` as its final action. The
   controller holds input and delivery during that turn, then installs the plan

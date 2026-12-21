@@ -27,6 +27,28 @@ for (const [engine, type, path] of ENGINES) {
   });
 }
 
+// UI-1: the panel body hides overflow, so j/k/d/u must move the Rarebit scroll region inside it.
+for (const [engine, type, path] of ENGINES) {
+  test(`Rarebit panel scroll keys ${engine}: j, d, k and u move the Rarebit scroll region`, { skip: engineSkip(engine) }, async (t) => {
+    const page = await open(t, engine, type, path(), { route: "#/h/devbox/t/pi%3Asess-asks?e=asks-u40", context: { viewport: { width: 1600, height: 520 } } });
+    await page.locator(".transcript-frame > .scroll").focus();
+    await page.keyboard.press("r");
+    const target = page.locator(".panel [data-rarebit].rb-target");
+    await target.waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches(".panel [data-rarebit].rb-target"));
+    const region = page.locator(".panel .rb-scroll");
+    const overflow = await region.evaluate((node) => node.scrollHeight - node.clientHeight);
+    assert.ok(overflow > 200, `the Rarebit region overflows (${overflow} px)`);
+    await region.evaluate((node) => node.scrollTo({ top: (node.scrollHeight - node.clientHeight) / 2 }));
+    const top = () => region.evaluate((node) => node.scrollTop);
+    for (const [key, way] of [["j", 1], ["d", 1], ["k", -1], ["u", -1]] as const) {
+      const before = await top();
+      await page.keyboard.press(key);
+      await page.waitForFunction(([b, w]) => { const node = document.querySelector(".panel .rb-scroll")!; return (node.scrollTop - b) * w > 10; }, [before, way] as const, { timeout: 3_000 }).catch(async () => assert.fail(`${key} moved the Rarebit region from ${before} to ${await top()}`));
+    }
+  });
+}
+
 test("Rarebit late reveal does not steal newer Composer focus", chromiumCase, async (t) => {
   const [engine, type, path] = ENGINES[0]!;
   const page = await open(t, engine, type, path(), { route: "#/h/devbox/t/pi%3Asess-asks?e=asks-u40" });

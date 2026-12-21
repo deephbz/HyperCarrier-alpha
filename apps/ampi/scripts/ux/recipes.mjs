@@ -74,7 +74,7 @@ add('S06.h', 'Arc · loading', 'Arc', arc, { variant: 'loading-view' });
 add('S06.i', 'Arc · missing Session', 'Arc', arc, { variant: 'missing' });
 add('S06.j', 'Arc · empty branch', 'Arc', arc, { variant: 'empty-view' });
 add('S07.a', 'New agent · beside Session', 'Agent dialogs', thread(), { setup: 'new-agent' });
-add('S07.b', 'New agent · new workspace', 'Agent dialogs', thread(), { setup: 'new-workspace' });
+add('S07.b', 'New agent · new Rex session', 'Agent dialogs', thread(), { setup: 'new-workspace' });
 add('S07.c', 'New agent · creation failure', 'Agent dialogs', thread(), { setup: 'new-error', reject: true });
 add('S07.d', 'Close agent · confirmation', 'Agent dialogs', thread('solo'), { setup: 'close-agent' });
 add('S07.e', 'Close agent · failure', 'Agent dialogs', thread('solo'), { setup: 'close-error', reject: true });

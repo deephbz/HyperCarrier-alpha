@@ -113,6 +113,6 @@ export function writeDemoSessions(agentDir: string, now: number) {
 		ops: write({ name: "ops-lead", cwd: "/work/infra", startH: 12, turns: 25, gapMin: 20, costPerTurn: 0.05, first: "Lead the deploy Team: roll the hub to the second Host." }),
 		opsWorker: write({ name: "ops-worker", cwd: "/work/infra", startH: 11, turns: 18, gapMin: 22, costPerTurn: 0.03 }),
 		long: write({ name: "long-title", cwd: "/work/an/unusually/deep/directory/structure/for-a-project-with-a-long-name", startH: 2, turns: 4, first: "Benachrichtigungseinstellungen überarbeiten und die Übersetzungen für 日本語 prüfen" }),
-		loose: write({ name: "loose", cwd: "/work/scratch", startH: 8, turns: 3, first: "A Session run outside Herdr, in plain tmux." }),
+		loose: write({ name: "loose", cwd: "/work/scratch", startH: 8, turns: 3, first: "A Session run outside any carrier, in plain tmux." }),
 	};
 }

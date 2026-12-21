@@ -6,13 +6,13 @@ import { test } from "node:test";
 import { Hub } from "../src/hub/hub.ts";
 import type { TeamValue } from "../src/shared/team.ts";
 import { Browser } from "./helpers.ts";
-import { fixture } from "./pi-fixtures.ts";
+import { carrierConfig, carrierEnv, fixture } from "./pi-fixtures.ts";
 
 test("Team view: public Tasks arrive and update independently of Session bytes; stopped Memberships keep exact Session links", async t => {
 	const f = fixture();
 	const token = "e".repeat(64);
 	const dataFile = join(f.dir, "ptb.json"), moduleFile = join(f.dir, "observation.mjs");
-	const member = (team: string, name: string, session: string, pane: string, role = "teammate") => ({ teamName: team, memberName: name, coordinationRole: role, membershipId: `${team}/${name}`, lifecycle: { state: "current" }, session: { kind: "pi-jsonl-path", locator: session }, terminalTarget: { backend: "herdr", kind: "pane", targetId: pane } });
+	const member = (team: string, name: string, session: string, pane: string, role = "teammate") => ({ teamName: team, memberName: name, coordinationRole: role, membershipId: `${team}/${name}`, lifecycle: { state: "current" }, session: { kind: "pi-jsonl-path", locator: session }, terminalTarget: { backend: "rex", kind: "pane", targetId: pane } });
 	const data = {
 		schema: "pi-teams-observation/1", availability: "available", issues: [], missingReader: false,
 		teams: [
@@ -29,15 +29,15 @@ export async function readObservationSnapshot() { const data = read(); readTaskS
 	const header = (id: string) => `${JSON.stringify({ type: "session", version: 3, id, cwd: "/work", timestamp: new Date().toISOString() })}\n`;
 	writeFileSync(f.sessionA, header("sess-a")); writeFileSync(f.sessionB, header("sess-b"));
 	const hub = new Hub({ hosts: [{ id: "devbox", label: "devbox", kind: "pi-local", cacheDir: join(f.dir, "cache"),
-		agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 180, teamsMs: 150, ptbObservation: moduleFile },
-		env: { HOME: f.dir, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") } }] }, { token });
+		agentConfig: { ...carrierConfig, agentDir: f.agentDir, pollMs: 30, discoverMs: 180, teamsMs: 150, ptbObservation: moduleFile },
+		env: { HOME: f.dir, ...carrierEnv(f.dir) } }] }, { token });
 	const port = await hub.listen(0);
 	const browser = await Browser.open(port, undefined, `ampi_k_${port}=${token}`);
 	t.after(async () => { browser.ws.close(); await hub.close(); });
 	const all = browser.sub("devbox", { kind: "view", view: "team" });
 	const alpha = browser.sub("devbox", { kind: "view", view: "team", threadId: "pi:sess-a" });
 	const first = await browser.until<TeamValue>(alpha, v => v.teams[0]?.members[1]?.threadId === "pi:sess-b" && v.teams[0]?.tasks.length === 1
-		// Liveness arrives from Herdr on its own schedule: wait for it rather than racing it.
+		// Liveness arrives from the carrier on its own schedule: wait for it rather than racing it.
 		&& v.teams[0]?.members[0]?.status === "streaming" && v.teams[0]?.members[1]?.status === "idle");
 	assert.deepEqual(first, { availability: "available", teams: [{ name: "alpha", members: [
 		{ member: "lead", role: "lead", threadId: "pi:sess-a", ref: "devbox/pi:sess-a", pane: "w1:p2", live: true, status: "streaming" },
@@ -85,7 +85,7 @@ test("Team view: the threads frame pins each copy's Team label and pane location
 	const moduleFile = join(f.dir, "observation.mjs");
 	const sessions = join(f.agentDir, "sessions", "--work--");
 	const [sessionC, sessionD, sessionE] = ["c", "d", "e"].map((name) => join(sessions, `${name}.jsonl`)) as [string, string, string];
-	const member = (team: string, name: string, session: string, role = "teammate", pane?: string) => ({ teamName: team, memberName: name, coordinationRole: role, membershipId: `${team}/${name}`, lifecycle: { state: "current" }, session: { kind: "pi-jsonl-path", locator: session }, ...(pane ? { terminalTarget: { backend: "herdr", kind: "pane", targetId: pane } } : {}) });
+	const member = (team: string, name: string, session: string, role = "teammate", pane?: string) => ({ teamName: team, memberName: name, coordinationRole: role, membershipId: `${team}/${name}`, lifecycle: { state: "current" }, session: { kind: "pi-jsonl-path", locator: session }, ...(pane ? { terminalTarget: { backend: "rex", kind: "pane", targetId: pane } } : {}) });
 	// A: live lead in its pane. B: live pane, recorded worker. C: recorded twice in one Team, lead listed second.
 	// D: recorded in two Teams, so unlabeled. E: no Team. A Membership whose Session is not a copy labels nothing.
 	const data = { schema: "pi-teams-observation/1", availability: "available", issues: [], teams: [
@@ -98,15 +98,15 @@ export async function readObservationSnapshot() { return ${JSON.stringify(data)}
 	const header = (id: string) => `${JSON.stringify({ type: "session", version: 3, id, cwd: "/work", timestamp: new Date().toISOString() })}\n`;
 	for (const [file, id] of [[f.sessionA, "sess-a"], [f.sessionB, "sess-b"], [sessionC, "sess-c"], [sessionD, "sess-d"], [sessionE, "sess-e"]] as const) writeFileSync(file, header(id));
 	const hub = new Hub({ hosts: [{ id: "devbox", label: "devbox", kind: "pi-local", cacheDir: join(f.dir, "cache"),
-		agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 180, teamsMs: 150, ptbObservation: moduleFile },
-		env: { HOME: f.dir, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") } }] }, { token });
+		agentConfig: { ...carrierConfig, agentDir: f.agentDir, pollMs: 30, discoverMs: 180, teamsMs: 150, ptbObservation: moduleFile },
+		env: { HOME: f.dir, ...carrierEnv(f.dir) } }] }, { token });
 	const port = await hub.listen(0);
 	const browser = await Browser.open(port, undefined, `ampi_k_${port}=${token}`);
 	t.after(async () => { browser.ws.close(); await hub.close(); });
 	const value = await browser.until<any>(browser.sub("devbox", { kind: "threads" }), v => ["a", "b", "c", "d", "e"].every((s) => v.threads[`pi:sess-${s}`]) && v.threads["pi:sess-a"].team && v.threads["pi:sess-c"].team);
 	// The exact bytes of the fields that host inputs project.
 	const pinned = Object.fromEntries(Object.entries(value.threads).map(([id, s]: [string, any]) => [id, JSON.stringify([s.team, s.location])]));
-	const pane = (p: string) => ({ workspace: "w1", workspaceLabel: "alpha", tab: "w1:tA", tabLabel: "main", pane: p });
+	const pane = (p: string) => ({ workspace: "w1", workspaceLabel: "alpha", tab: "w1:tA", tabLabel: "main", pane: p, paneLabel: p });
 	assert.deepEqual(pinned, {
 		"pi:sess-a": JSON.stringify([{ teamId: "alpha", role: "lead", worker: "lead" }, pane("w1:p2")]),
 		"pi:sess-b": JSON.stringify([{ teamId: "alpha", role: "worker", worker: "worker" }, pane("w1:p1")]),

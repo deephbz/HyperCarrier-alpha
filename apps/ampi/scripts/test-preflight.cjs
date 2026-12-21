@@ -38,10 +38,12 @@ try {
 		process.exitCode = 1;
 		return;
 	}
-	// In a deploy checkout (one with dev/ampi-int), HEAD must be deployable: current deploy entry, every gitlink on its
-	// origin, and no unintended gitlink change against int (scripts/pin-guard.mjs). Public and CI clones skip it.
+	// In a deploy checkout (a repository that holds the live worktree .worktrees/ampi-live, which deploy-live.sh moves),
+	// HEAD must be deployable: every gitlink on its origin, and no unintended gitlink change against main
+	// (scripts/pin-guard.mjs). Public and CI clones have no live worktree and skip it.
 	const guard = path.join(__dirname, "pin-guard.mjs");
-	if (fs.existsSync(guard) && spawnSync("git", ["rev-parse", "-q", "--verify", "refs/heads/dev/ampi-int"], { cwd: repo }).status === 0) {
+	const common = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: repo, encoding: "utf8" }).stdout.trim();
+	if (fs.existsSync(guard) && common && fs.existsSync(path.join(path.dirname(common), ".worktrees", "ampi-live"))) {
 		const result = spawnSync(process.execPath, [guard, "--root", repo, "HEAD"], { cwd: repo, stdio: "inherit" });
 		if (result.status !== 0) {
 			process.exitCode = 1;

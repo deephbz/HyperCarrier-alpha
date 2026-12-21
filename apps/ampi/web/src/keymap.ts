@@ -205,7 +205,8 @@ export function handleRegionScrollKey(event: ReactKeyboardEvent<HTMLElement>) {
 	if (!(event.key === "j" || event.key === "k" || event.key === "d" || event.key === "u" || event.key === "g" || event.key === "G")) return;
 	const root = event.currentTarget;
 	const candidates = [event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".scroll, .panel-body, [data-scrollable]") : null, ...root.querySelectorAll<HTMLElement>(".scroll, .panel-body, [data-scrollable]")];
-	const scroller = candidates.find((node): node is HTMLElement => Boolean(node && node.scrollHeight > node.clientHeight));
+	// A region that hides its overflow (a panel body that hosts its own scroller) is not the one the reader sees move.
+	const scroller = candidates.find((node): node is HTMLElement => Boolean(node && node.scrollHeight > node.clientHeight && /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)));
 	if (!scroller) return;
 	event.preventDefault();
 	event.stopPropagation();

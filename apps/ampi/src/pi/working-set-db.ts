@@ -4,11 +4,10 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { searchSchema } from "./search.ts";
 import { span, traceDb } from "../trace.ts";
-import { sameIndex } from "./working-set-types.ts";
+import { BUSY_MS, sameIndex } from "./working-set-types.ts";
 
 // The Worker's last close checkpoints the WAL under an exclusive lock. Every open
-// waits out such locks from its first statement instead of failing with SQLITE_BUSY.
-const BUSY_MS = 5000;
+// waits out such locks from its first statement instead of failing with SQLITE_BUSY (BUSY_MS).
 
 /** Gives SQL reads of saved heads, such as fleet search, the predicate of WorkingSet.load: `same_index(version)`. */
 export function sameIndexFunction(db: DatabaseSync): DatabaseSync {

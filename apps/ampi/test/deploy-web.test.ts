@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-// @ts-ignore: the deploy scripts are plain ESM.
 import { FIXED, findCached, inputKey, servedBundle } from "../scripts/deploy-web.mjs";
 
 const scripts = fileURLToPath(new URL("../scripts/", import.meta.url));

@@ -1,47 +1,28 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
-import { loadBudget, PAGE_LOAD_MS } from "./page-load.ts";
-import { catchAllRoute } from "./catch-all-route.ts";
-import { build } from "vite";
-import react from "@vitejs/plugin-react";
-// @ts-ignore: shared browser discovery is plain ESM.
-import { findChrome } from "../scripts/perf/browser.mjs";
+import { test } from "node:test";
+import { PAGE_LOAD_MS } from "./page-load.ts";
+import { component, componentPage, src } from "./component-page.ts";
+import { ENGINE_NAMES, engineSkip } from "./engines.ts";
+import type { WebSocketRoute } from "playwright";
 import { heldOf } from "./outline-delta.ts";
 
 // Real ThreadView, stylesheet and hash navigation; synthetic hub snapshots.
-const web = fileURLToPath(new URL("../web", import.meta.url));
 const THREAD = "pi:s1";
 
-async function componentScript(): Promise<string> {
-	const entry = join(web, "companion-scrollbar-test-entry.js");
-	const result = await build({
-		configFile: false, root: web, logLevel: "silent", define: { "process.env.NODE_ENV": JSON.stringify("production") }, plugins: [react(), {
-			name: "companion-scrollbar-test",
-			resolveId: (id) => id === entry ? `\0${entry}` : undefined,
-			load: (id) => id === `\0${entry}` ? `
-				import React from 'react';
-				import { createRoot } from 'react-dom/client';
-				import { ThreadView } from ${JSON.stringify(join(web, "src/components/ThreadView.tsx"))};
-				import { arriveEntry, installNavLinks } from ${JSON.stringify(join(web, "src/nav.ts"))};
-				// Like App: a route's entry is a reveal request (nav.ts).
-				installNavLinks(); arriveEntry(); window.addEventListener('hashchange', arriveEntry);
-				const summary = { id: ${JSON.stringify(THREAD)}, title: 'Scroll hold', createdAt: 0, updatedAt: 0, kind: 'thread', activity: 'idle', queued: 0, costUsd: 0 };
-				const root = createRoot(document.getElementById('root'));
-                const render = () => root.render(React.createElement('div', { className: 'main-slot', style: { height: '600px' } },
-					React.createElement(ThreadView, { host: 'devbox', threadId: ${JSON.stringify(THREAD)}, summary, models: [], entry: new URLSearchParams(location.hash.split("?")[1] || "").get("e") || undefined, panel: undefined, setPanel() {} })));
-                window.addEventListener('hashchange', render);render();
-			` : undefined,
-		}],
-		build: { write: false, minify: false, lib: { entry, formats: ["iife"], name: "CompanionTest" } },
-	});
-	const output = (Array.isArray(result) ? result[0]! : result) as { output: { type: string; code?: string }[] };
-	return output.output.find((item) => item.type === "chunk")!.code!;
-}
+const COMPANION = component("companion-scrollbar", `
+					import React from 'react';
+					import { createRoot } from 'react-dom/client';
+					import { ThreadView } from ${src("components/ThreadView.tsx")};
+					import { arriveEntry, installNavLinks } from ${src("nav.ts")};
+					// Like App: a route's entry is a reveal request (nav.ts).
+					installNavLinks(); arriveEntry(); window.addEventListener('hashchange', arriveEntry);
+					const summary = { id: ${JSON.stringify(THREAD)}, title: 'Scroll hold', createdAt: 0, updatedAt: 0, kind: 'thread', activity: 'idle', queued: 0, costUsd: 0 };
+					const root = createRoot(document.getElementById('root'));
+	                const render = () => root.render(React.createElement('div', { className: 'main-slot', style: { height: '600px' } },
+						React.createElement(ThreadView, { host: 'devbox', threadId: ${JSON.stringify(THREAD)}, summary, models: [], entry: new URLSearchParams(location.hash.split("?")[1] || "").get("e") || undefined, panel: undefined, setPanel() {} })));
+	                window.addEventListener('hashchange', render);render();
+`);
 
 
 const entries = (n:number) => Array.from({length:n},(_,i)=>i%2===0
@@ -49,18 +30,11 @@ const entries = (n:number) => Array.from({length:n},(_,i)=>i%2===0
  : {id:'e'+i,kind:'assistant',blocks:[{type:'text',text:'Answer '+i+' '+('details '.repeat(30))}]});
 const view = (n:number) => ({conversationId:'s1',sourceVersion:'v'+n,hiddenBefore:true,entries:entries(n).slice(-200),live:{},inbox:{},agent:{cwd:'/work'},usage:{costUsd:0}});
 const outline = (n:number) => ({version:'v'+n,totalEntries:n,truncated:false,users:entries(n).flatMap((e,i)=>e.kind==='user'?[{id:e.id,ordinal:i,firstLine:'Question '+i}]:[])});
-let bundle:Promise<string>|undefined;
-let chrome:ReturnType<typeof chromium.launch>|undefined;
-after(async()=>{await(await chrome)?.close();});
 
-for(const kind of ['pi-local']) test('companion '+kind+': whole-branch jump, idle cache, place hold and stale-reply fence',async t=>{
- const script=await(bundle??=componentScript());
- const browser=await(chrome??=chromium.launch({headless:true,executablePath:findChrome()}));
- const page=await browser.newPage({viewport:{width:1000,height:700}});t.after(()=>page.context().close());page.setDefaultTimeout(3000);loadBudget(page);
- await catchAllRoute(page,'http://localhost',route=>route.fulfill({contentType:'text/html',body:'<style>'+readFileSync(join(web,'src/styles.css'),'utf8')+'</style><div id="root"></div><script>'+script+'</script>'}));
+for(const engine of ENGINE_NAMES) for(const kind of ['pi-local']) test(`companion ${kind} (${engine}): whole-branch jump, idle cache, place hold and stale-reply fence`,{skip:engineSkip(engine)},async t=>{
  let publish!:(n:number)=>void, late!:()=>void;
  let requests=0, count=400; const held:unknown[]=[];
- await page.routeWebSocket('**/ws',client=>{
+ const hub=(client:WebSocketRoute)=>{
   const send=(frame:unknown)=>client.send(JSON.stringify(frame));let sid:number;
   publish=n=>{count=n;send({t:'snap',sid,value:view(n)});};
   send({t:'hosts',hosts:[{id:'devbox',link:'devbox',label:'Demo',kind,status:'connected'}]});
@@ -74,8 +48,8 @@ for(const kind of ['pi-local']) test('companion '+kind+': whole-branch jump, idl
    }else if(f.t==='req' && f.op==='thread.history')send({t:'res',id:f.id,ok:true,value:{entries:entries(40),more:false,version:'v'+count}});
    else if(f.t==='req'||f.t==='hub')send({t:'res',id:f.id,ok:false,error:{code:'unsupported',message:'fixture'}});
   });
- });
- await page.goto('http://localhost/');
+ };
+ const {page}=await componentPage(t,{engine,serve:COMPANION,timeout:3000,context:{viewport:{width:1000,height:700}},hub});
  const marks=page.locator('[data-user-mark]');
  await page.locator('[data-outline-version="v400"]').waitFor({timeout:PAGE_LOAD_MS});
  assert.equal(await marks.count(),200);

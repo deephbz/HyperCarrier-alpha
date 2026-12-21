@@ -28,9 +28,9 @@ test("Composer unknown outcomes keep retry identity, name the Host label, and hi
 });
 
 test("Pi unknown outcomes keep retry identity but warn the owner to check the pane", () => {
-	assert.deepEqual(sendOutcome({ code: "host_disconnected", message: "devbox#pi disconnected" }, "Workbench · Pi in Herdr", true), {
+	assert.deepEqual(sendOutcome({ code: "host_disconnected", message: "devbox#pi disconnected" }, "Workbench · Pi in Rex", true), {
 		uncertain: true,
-		text: "Workbench · Pi in Herdr did not answer. Your message is back in the composer. Check the Pi pane before sending again; it may already have arrived.",
+		text: "Workbench · Pi in Rex did not answer. Your message is back in the composer. Check the Pi block before sending again; it may already have arrived.",
 	});
 	assert.equal(hostErrorMessage({ code: "host_disconnected", message: "devbox#pi disconnected" }, "Workbench"), "Workbench did not answer.");
 	assert.equal(hostErrorMessage({ message: "Cannot read image" }, "Workbench"), "Cannot read image");

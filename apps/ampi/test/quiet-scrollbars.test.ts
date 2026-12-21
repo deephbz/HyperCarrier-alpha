@@ -4,14 +4,10 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
-import { chromium, webkit, type Browser, type Page } from "playwright";
-import { loadBudget } from "./page-load.ts";
-import { build } from "vite";
-// @ts-ignore: shared browser discovery is plain ESM.
+import { chromium, type Browser, type Page } from "playwright";
 import { findChrome } from "../scripts/perf/browser.mjs";
-import { engineSkip } from "./engines.ts";
-import { catchAllRoute } from "./catch-all-route.ts";
+import { ENGINE_NAMES, engineSkip, type EngineName } from "./engines.ts";
+import { component, componentPage, web } from "./component-page.ts";
 
 // Quiet scrollbars (styles.css, quiet-scroll.ts) with the real stylesheet, in Chromium with visible classic scrollbars
 // and in WebKit, at display size 1 and 1.3. A .quiet-scroll region whose content fits shows no bar and no gutter; the sidebar list keeps a transparent track (invariant row a). An
@@ -19,8 +15,6 @@ import { catchAllRoute } from "./catch-all-route.ts";
 // reveal moves nothing. A data-scrollbar="none" input shows no bar, wraps, and still scrolls. The transcript keeps its
 // own scroller (Task ui-transcript-strip).
 
-const web = fileURLToPath(new URL("../web", import.meta.url));
-const ORIGIN = "http://localhost";
 
 /**
  * Every scroll rule in the stylesheets and its treatment. A quiet or bare region names the JSX that renders it; that
@@ -75,15 +69,7 @@ test("every scroll rule in the stylesheets has a treatment, and each treated reg
 	for (const inline of INLINE) assert.ok(sources.some((source) => inline.test(source)), `${inline}: an inline scroller without quiet-scroll`);
 });
 
-async function revealScript(): Promise<string> {
-	const entry = join(web, "src/quiet-scroll.ts");
-	const result = await build({
-		configFile: false, root: web, logLevel: "silent",
-		build: { write: false, minify: false, lib: { entry, formats: ["iife"], name: "QuietScroll" } },
-	});
-	const output = (Array.isArray(result) ? result[0]! : result) as { output: { type: string; code?: string }[] };
-	return `${output.output.find((item) => item.type === "chunk")!.code!}\nQuietScroll.installQuietScroll();`;
-}
+const QUIET = component("quiet-scroll", { file: join(web, "src/quiet-scroll.ts"), global: "QuietScroll", then: "QuietScroll.installQuietScroll();" });
 
 // Chromium hides scrollbars in headless mode unless told not to; the owner's app shows classic bars.
 // macOS gives overlay (0 px) bars when "Show scroll bars" is Automatic without a mouse. An argument default applies to
@@ -105,14 +91,6 @@ async function launchChromium(): Promise<Browser> {
 	assert.ok(bar > 0, "Chromium shows overlay scrollbars: the host's scroll bar setting reached the test");
 	return browser;
 }
-const ENGINES = {
-	chromium: launchChromium,
-	webkit: () => webkit.launch({ headless: true }),
-};
-type Engine = keyof typeof ENGINES;
-const browsers: Partial<Record<Engine, Promise<Browser>>> = {};
-after(async () => { for (const browser of Object.values(browsers)) await (await browser)?.close(); });
-let script: Promise<string> | undefined;
 
 const LONG = Array.from({ length: 40 }, (_, i) => `Line ${i}: a long Composer draft ${"wrapping".repeat(20)} that wraps`).join("\n");
 const FIXTURE = `
@@ -127,21 +105,8 @@ const FIXTURE = `
 </div>
 <button id="away">away</button>`;
 
-async function open(t: TestContext, engine: Engine, zoom: number): Promise<Page> {
-	const code = await (script ??= revealScript());
-	const browser = await (browsers[engine] ??= ENGINES[engine]());
-	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-	t.after(() => page.context().close());
-	page.setDefaultTimeout(3000);
-	loadBudget(page);
-	const css = readFileSync(join(web, "src/styles.css"), "utf8");
-	await catchAllRoute(page, ORIGIN, (route) => {
-		const url = new URL(route.request().url());
-		if (url.pathname === "/reveal.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: code });
-		if (url.pathname === "/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<meta charset="utf-8"><style>${css}</style>${FIXTURE}<script src="/reveal.js"></script>` });
-		return route.abort();
-	});
-	await page.goto(`${ORIGIN}/`);
+async function open(t: TestContext, engine: EngineName, zoom: number): Promise<Page> {
+	const { page } = await componentPage(t, { engine, serve: QUIET, timeout: 3000, launch: engine === "chromium" ? launchChromium : undefined, context: { viewport: { width: 1440, height: 1000 } }, body: FIXTURE });
 	await page.evaluate(([zoom, text]) => {
 		document.documentElement.style.zoom = String(zoom);
 		document.body.style.overflow = "auto";
@@ -182,7 +147,7 @@ async function painted(page: Page, id: string) {
 	return !strip.equals(empty);
 }
 
-for (const engine of Object.keys(ENGINES) as Engine[]) for (const zoom of [1, 1.3]) {
+for (const engine of ENGINE_NAMES) for (const zoom of [1, 1.3]) {
 	test(`${engine} at ${zoom}: a region that fits shows no bar and no gutter; the sidebar list's gutter paints nothing and keeps its rows`, { skip: engineSkip(engine) }, async (t) => {
 		const page = await open(t, engine, zoom);
 		assert.equal((await geometry(page, "fits")).bar, 0, "a region that fits keeps a gutter");

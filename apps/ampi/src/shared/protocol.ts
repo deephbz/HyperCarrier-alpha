@@ -138,8 +138,12 @@ export interface ThreadSummary {
 	updating?: true;
 	/** Pi backend: Host-qualified citation of the Session (`<host>/pi:<id>`). */
 	ref?: string;
-	/** Pi backend: where Herdr shows this Session. Auxiliary layout, not identity. */
-	location?: { workspace?: string; workspaceLabel?: string; tab?: string; tabLabel?: string; pane?: string };
+	/**
+	 * Pi backend: where the terminal carrier shows this Session. Auxiliary layout, not identity. The fields name the
+	 * generic levels of CarrierLayout: `workspace` is the group (a Rex session), `tab` the window, `pane` the target
+	 * (a Rex block ID), `paneLabel` the target's label as the carrier shows it.
+	 */
+	location?: { workspace?: string; workspaceLabel?: string; tab?: string; tabLabel?: string; pane?: string; paneLabel?: string };
 	/** Pi backend: a pane or the control extension runs this Session now. */
 	live?: boolean;
 	/** Pi backend: actions go through the control extension (admission evidence), not keys. */
@@ -155,8 +159,20 @@ export interface ThreadSummary {
  */
 export type ImageLimits = { count: number; types: string[]; perImageBase64?: number; totalBase64?: number };
 
-/** Herdr's workspace → tab → pane order on a Pi Host. */
-export type HerdrLayout = { workspaces: { id: string; label?: string; tabs: { id: string; label?: string; panes: string[] }[] }[] };
+/**
+ * The attention a Pi Session raises when it waits on its owner in its terminal: a question, a permission or a login
+ * dialog. Pi reports it (pi-hc-control activity, or Rex program status); the Host adds it to the row.
+ */
+export const NEEDS_INPUT = { source: "carrier", reason: "needs input" } as const;
+/** Whether a row's attention says Pi waits on its owner. Hubs before the carrier seam sent the source `Herdr`. */
+export const needsInput = (attention: readonly { source: string; reason: string }[] | undefined): boolean =>
+	Boolean(attention?.some((a) => (a.source === NEEDS_INPUT.source || a.source === "Herdr") && a.reason === NEEDS_INPUT.reason));
+
+/**
+ * The terminal carrier's group → window → target order on a Pi Host (on Rex: session → window → block). The field
+ * names are the wire's, kept from the first carrier: `workspaces` are groups, `tabs` windows, `panes` target IDs.
+ */
+export type CarrierLayout = { workspaces: { id: string; label?: string; tabs: { id: string; label?: string; panes: string[] }[] }[] };
 
 /** A Pi Session's thread id: `pi:` and the Session id. The threads map declares its keys with it. */
 export type PiThreadId = `pi:${string}`;
@@ -166,7 +182,7 @@ export const isPiThreadId = (id: string): id is PiThreadId => id.startsWith("pi:
  * state only and an empty list proves no absence. `listing`: no agents list since the Host connected, so no row has
  * liveness or a pane yet. `updating`: the startup refresh of saved copies still runs.
  */
-export interface ThreadsState { threads: { [id: PiThreadId]: ThreadSummary }; layout?: HerdrLayout; backend?: keyof BackendNames; indexing?: true; listing?: true; updating?: true }
+export interface ThreadsState { threads: { [id: PiThreadId]: ThreadSummary }; layout?: CarrierLayout; backend?: keyof BackendNames; indexing?: true; listing?: true; updating?: true }
 
 // ---- Pi entry shapes (docs/wire-boundary.md, design 4 and 5) ----
 // The projection (src/pi/projection.ts) and the versioned index rows are their only constructors. They carry no
@@ -244,7 +260,7 @@ export type OpSpec<A, R> = { args: A; result: R };
 /** A result that carries nothing. */
 export type Done = Record<string, never>;
 /** No parameters or no ops: an empty object type that adds no keys to an intersection or mapped type. */
-// biome-ignore lint: `{}` is the empty set of keys here
+// `{}` is the empty set of keys here.
 export type None = {};
 
 /**
@@ -260,7 +276,7 @@ export type ControlSubmission = { submission: string; deliverAs: "steer" | "foll
 /** What a relaunch would lose: the turn (`activity`), queued messages, editor text, and launch flags it does not repeat. */
 export type RelaunchCheck = { activity: "idle" | "working" | "compacting" | "blocked"; queued: number; editorEmpty: boolean; dropped: string[]; control: boolean };
 /**
- * A relaunch's reply. `started`: the new Pi's control answered (or Pi has none). `unknown`: Herdr started Pi, but AmPi
+ * A relaunch's reply. `started`: the new Pi's control answered (or Pi has none). `unknown`: the carrier started Pi, but AmPi
  * has no proof it runs. `returned`: queued submissions Pi never sent; `delivered`: ones the Session file shows.
  */
 export type ThreadRelaunched =
@@ -274,8 +290,11 @@ export type ThreadRelaunched =
 		dropped?: string[];
 		warning?: string;
 		repeat?: boolean;
-		/** Who ran the start: Herdr, or AmPi typing it into the pane's shell because Herdr counted the pane busy. */
-		startedBy?: "herdr" | "shell";
+		/**
+		 * Who ran the start: the carrier's own start, or AmPi typing it into the pane's shell. Older Host agents send
+		 * `herdr`; relaunchResult reads it as `carrier`.
+		 */
+		startedBy?: "carrier" | "shell";
 	};
 export interface ActionAck { via?: string; evidence?: string; entryId?: string; submission?: string; submissions?: ControlSubmission[] }
 /**
@@ -299,7 +318,7 @@ export interface CommandAck {
 	entryId?: string;
 	submission?: string;
 }
-/** Where Herdr puts a new pane: beside a running Session's pane, or in a new workspace. */
+/** Where the carrier puts a new pane: beside a running Session's pane, or in a new group (a Rex session). */
 export type Placement = { beside: string; direction?: "right" | "down" } | { workspace: "new"; label?: string };
 /** What became of a create's first prompt: typed into the pane, or the reason it was not. */
 export type SubmittedPrompt = { via?: string; evidence?: string; error?: { code: string; message: string } };
@@ -435,11 +454,11 @@ export type PiTopicValue = PiTopicValues[keyof PiTopicValues] | ViewValue;
  * so every type below reads as the Pi Host's alone. `ExtraTopics`: topics by kind. `ExtraTopicValues`: their values
  * by the same kind. `ExtraOps`: ops by name; an op the Pi Host also serves takes either backend's arguments.
  */
-// biome-ignore lint/suspicious/noEmptyInterface: augmented by another line
+// Empty here: another line augments it.
 export interface ExtraTopics {}
-// biome-ignore lint/suspicious/noEmptyInterface: augmented by another line
+// Empty here: another line augments it.
 export interface ExtraTopicValues {}
-// biome-ignore lint/suspicious/noEmptyInterface: augmented by another line
+// Empty here: another line augments it.
 export interface ExtraOps {}
 
 /**
@@ -481,13 +500,18 @@ export type HubOps = {
 /** The hub's broadcast of every host link's state, after any change. */
 /**
  * `build`: this hub's build version; a page whose own differs shows the reload banner. `config`: the hub.json this hub read at start, for the Host setup prompt. `skipped`: hub.json rows this hub does not
- * serve, because only the durable release runs their node.
+ * serve, because they name a node of the frozen durable line (DURABLE_FROZEN).
  */
 export type HostsFrame = { t: "hosts"; build: string; hosts: HostState[]; config?: string; skipped?: SkippedHost[] };
-/** A hub.json Host row of a kind this hub does not serve (`local` or `ssh`, a durable node). */
+/** A hub.json Host row of a kind this hub does not serve (`local` or `ssh`, a node of the frozen durable line). */
 export type SkippedHost = { id: string; label: string; kind: string };
-/** Where durable Hosts and threads live now; the window and `ampi doctor` say it in these words. */
-export const DURABLE_RELEASE = "The durable node, with its threads, Teams, terminals and accounts, ships in AmPi's durable release (Alpha release/durable). To keep using those threads, install release/durable with the same AMPI_HOME.";
+/**
+ * What happened to durable Hosts and threads, for the owner and for an Alpha user whose threads were not converted; the
+ * window, the hub and `ampi doctor` say it in these words (D29).
+ */
+export const DURABLE_FROZEN = "This build does not run durable Hosts: the durable line is frozen (see the README). Converted threads appear as Pi Sessions under your Pi Host. To read unconverted threads, run release/durable v0.2.0-durable.9, the last durable release, which gets no fixes.";
+/** The one action that clears a skipped durable Host notice; the Sidebar and `ampi doctor` add it after DURABLE_FROZEN. */
+export const DURABLE_HOST_CLEAR = "When you no longer need them in release/durable, remove the durable Hosts from hub.json to clear this message.";
 /** One pinned Session (src/hub/pins.ts): threadId is the key, `host` the Host that last listed it. */
 export type Pin = { host: string; threadId: string; title: string };
 /** The hub's pin list, sent on connect and to every browser after a change. */

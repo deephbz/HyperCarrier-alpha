@@ -1,5 +1,6 @@
 import type { PiTeamsFrame, PiView, PiViewContext } from "./types.ts";
 import type { TeamValue } from "../../shared/team.ts";
+import { needsInput } from "../../shared/protocol.ts";
 
 type TeamFrame = Omit<PiTeamsFrame, "t">;
 
@@ -21,7 +22,7 @@ function project(ctx: PiViewContext, snapshot: TeamFrame, threadId?: string): Te
 				const live = summary?.live === true;
 				return { member: member.member, role: member.role, ...(session ? { threadId: session.threadId, ref: session.ref } : {}),
 					...(member.pane ? { pane: member.pane } : {}), live,
-					status: !live ? "not running" : summary?.attention?.some(a => a.source === "Herdr") ? "needs you" : summary?.activity === "idle" ? "idle" : summary?.activity ?? "running" };
+					status: !live ? "not running" : needsInput(summary?.attention) ? "needs you" : summary?.activity === "idle" ? "idle" : summary?.activity ?? "running" };
 			}),
 			tasks: snapshot.tasks?.[name]?.availability === "available" ? snapshot.tasks[name]!.tasks : [],
 			issues: [...new Set([...(snapshot.codes ?? []), ...(snapshot.tasks?.[name]?.issues ?? ["task_reader_missing"]), ...(snapshot.tasks?.[name]?.availability === "unavailable" ? ["task_authority_unavailable"] : [])])],

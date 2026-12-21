@@ -255,7 +255,7 @@ export async function runScenario(ctx) {
 		});
 
 		if (scenario === "switch") {
-			// The Pi sidebar collapses Sessions without a Herdr pane. Open every group before the timed switches.
+			// The Pi sidebar collapses Sessions without a carrier target. Open every group before the timed switches.
 			stats.groupsOpened = await evaluate(`(() => { const closed = [...document.querySelectorAll(".sidebar-slot .group-row[aria-expanded=false]")]; for (const b of closed) b.click(); return closed.length; })()`);
 			if (stats.groupsOpened) await evaluate("new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)))");
 			const threads = await evaluate(`[...document.querySelectorAll(".sidebar-slot .row[data-thread]")].map((r) => r.dataset.thread).slice(0, ${k})`);

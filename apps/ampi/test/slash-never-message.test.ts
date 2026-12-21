@@ -5,7 +5,6 @@ import { ENGINES, open } from "./resize-edges-fixture.ts";
 import { engineSkip } from "./engines.ts";
 import { skewText } from "../src/shared/skew.ts";
 import type { WebSocketRoute } from "playwright";
-// @ts-ignore: browser fixture adapter is plain ESM.
 import { routeFixture } from "../scripts/ux/fixtures.mjs";
 
 // A typed `/name` reaches Pi only as a command: the Host's agent sends it through the control or types it into the
@@ -49,7 +48,7 @@ for (const [engine, type, path] of ENGINES) {
 		await page.waitForTimeout(300);
 		assert.deepEqual(sent, [{ op: "thread.command", name: "model" }], "the command went as a command");
 		assert.equal(await input.inputValue(), "", "the command took the draft");
-		assert.match(await page.locator(".composer-feedback[role=status]").innerText(), /Typed \/model into the Pi pane \(no receipt/, "the note says what keys prove");
+		assert.match(await page.locator(".composer-feedback[role=status]").innerText(), /Typed \/model into the Pi block \(no receipt/, "the note says what keys prove");
 
 		// The agent cannot type it: the draft comes back with the reason, and nothing is sent as text.
 		for (const code of ["no_control", "editor_not_empty"] as const) {

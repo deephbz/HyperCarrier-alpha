@@ -2,7 +2,7 @@ import "./home.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createComposer, sessionStats } from "../src/composer.mjs";
+import { collectNative, createComposer, sessionStats } from "../src/composer.mjs";
 import { createSlotStore, SLOT_EVENT, COMPOSER_EVENT } from "../src/contract.mjs";
 
 const slot = (over = {}) => ({ v: 1, key: "context.budget", producer: "hc-auto-compact", asOf: 1,
@@ -137,4 +137,10 @@ test("slot ownership survives retraction, warns once, rejects old and invalid in
   store.accept(original); original.value.used = 0;
   assert.equal(store.dump(12).find((s) => s.key === "stale.ratio").value.used, 133100);
   assert.equal(store.dump(12).find((s) => s.key === "stale.ratio").stale, true);
+});
+
+test("a Rex block counts as a multiplexer, like tmux and Herdr", () => {
+  const h = harness(), footerData = { getGitBranch: () => "main", getExtensionStatuses: () => new Map() };
+  const under = (/** @type {Record<string, string | undefined>} */ env) => collectNative(h.ctx, h.pi, footerData, env, null, "s").multiplexer;
+  assert.deepEqual([{}, { TMUX: "/tmp/t" }, { HERDR_ENV: "1" }, { REX_BLOCK: "b1" }].map(under), [false, true, true, true]);
 });

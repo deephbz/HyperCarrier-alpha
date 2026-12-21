@@ -10,7 +10,7 @@ import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { thread, timeline, arc } from '../ux/recipes.mjs';
-import { threadsSnapshot, topicSnapshot, paneCoverage, agentWatch } from './live-rows.mjs';
+import { threadsSnapshot, topicSnapshot, paneCoverage, agentWatch, fakeCarrierPi } from './live-rows.mjs';
 import { app, checkout, keyOf, settled as settleHub } from './hub.mjs';
 import { waitForDemoArc } from '../demo/cos.ts';
 import { timelineTeams } from './timeline-teams.mjs';
@@ -74,22 +74,22 @@ async function buildsCaughtUp(state, listed, ms = 30_000) {
 /** Fixture Sessions derive and can schedule automatic Builds without a live pane. */
 const addFixture = (j, add, ids) => j.fixture(async () => { const r = await add(); await buildsCaughtUp(j.state, ids(r)); return r; });
 
-/** Pi agents in the fake Herdr: what `herdr agent list` returns on the demo Host. */
-const herdrPiAgents = state => JSON.parse(readFileSync(join(state.demo, 'state.json'), 'utf8')).agents.filter(a => a.agent === 'pi');
+/** Pi agents in the fake carrier's state: the targets that report Pi on the demo Host. */
+const carrierPiAgents = state => fakeCarrierPi(JSON.parse(readFileSync(join(state.demo, 'state.json'), 'utf8')));
 
 /**
- * Row h: every live Herdr Pi agent has a Session in the threads topic with live=true, its pane as location, and a
- * matching activity (Herdr working is never shown idle). Waits until `deadline`; fails early when the matched count
+ * Row h: every live carrier Pi agent has a Session in the threads topic with live=true, its pane as location, and a
+ * matching activity (carrier working is never shown idle). Waits until `deadline`; fails early when the matched count
  * stops growing for STALL_MS.
  */
 async function liveSessionsMatch(state, deadline, stallMs = STALL_MS) {
   let best = -1, grewAt = Date.now();
   for (;;) {
-    const report = paneCoverage(herdrPiAgents(state), await threadsOf(state));
+    const report = paneCoverage(carrierPiAgents(state), await threadsOf(state));
     if (report.ok) return report;
     if (report.matched > best) { best = report.matched; grewAt = Date.now(); }
     const stalled = Date.now() - grewAt > stallMs, late = Date.now() > deadline;
-    if (stalled || late) assert.fail(`${report.matched} of ${report.herdrPi} Herdr Pi agents matched; ${stalled ? 'count stopped growing' : 'deadline passed'}: ${JSON.stringify(report.problems)}`);
+    if (stalled || late) assert.fail(`${report.matched} of ${report.carrierPi} carrier Pi agents matched; ${stalled ? 'count stopped growing' : 'deadline passed'}: ${JSON.stringify(report.problems)}`);
     await new Promise(r => setTimeout(r, 250));
   }
 }
@@ -107,7 +107,7 @@ function seedScript(name) {
 }
 
 /**
- * Start a third Team after the page has loaded: a leader and a Worker Session, their Herdr panes in a new tab, and
+ * Start a third Team after the page has loaded: a leader and a Worker Session, their carrier blocks in a new window, and
  * their memberships in the demo's Team observation (scripts/pi-demo.ts observation.json).
  */
 function addLateTeam(state) {
@@ -124,19 +124,19 @@ function addLateTeam(state) {
     return { id, file, pane, name, role };
   };
   const members = [member('lead', 'lead', 'w1:p11'), member('worker', 'teammate', 'w1:p12')];
-  // Journey H rewrites the fake Herdr state concurrently (orphan-pane-red restores its own copy), so `ensure` re-adds
+  // Journey H rewrites the fake carrier state concurrently (orphan-pane-red restores its own copy), so `ensure` re-adds
   // whatever is missing; callers run it while they wait.
   const ensure = () => {
-    const herdrPath = join(state.demo, 'state.json'), herdr = JSON.parse(readFileSync(herdrPath, 'utf8'));
+    const carrierPath = join(state.demo, 'state.json'), carrier = JSON.parse(readFileSync(carrierPath, 'utf8'));
     let changed = false;
-    if (!herdr.tabs.some(t => t.tab_id === 'w1:t9')) { herdr.tabs.push({ tab_id: 'w1:t9', workspace_id: 'w1', label: 'late team' }); changed = true; }
-    for (const m of members) if (!herdr.agents.some(a => a.pane_id === m.pane)) { herdr.agents.push({ pane_id: m.pane, workspace_id: 'w1', tab_id: 'w1:t9', name: m.pane, terminal_title_stripped: `π late ${m.name}`, cwd: '/work/late-team', agent_status: 'idle', focused: false, agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: m.file } }); changed = true; }
-    if (changed) writeFileSync(herdrPath, JSON.stringify(herdr));
+    if (!carrier.tabs.some(t => t.tab_id === 'w1:t9')) { carrier.tabs.push({ tab_id: 'w1:t9', workspace_id: 'w1', label: 'late team' }); changed = true; }
+    for (const m of members) if (!carrier.agents.some(a => a.pane_id === m.pane)) { carrier.agents.push({ pane_id: m.pane, workspace_id: 'w1', tab_id: 'w1:t9', label: `π late ${m.name}`, cwd: '/work/late-team', agent_status: 'idle', agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: m.file } }); changed = true; }
+    if (changed) writeFileSync(carrierPath, JSON.stringify(carrier));
     const observation = JSON.parse(readFileSync(observationPath, 'utf8'));
     if (!observation.teams.some(t => t.teamName === 'late')) {
       observation.teams.push({ teamName: 'late', issues: [], memberships: members.map(m => ({
         membershipId: `m-late-${m.name}`, teamName: 'late', memberName: m.name, coordinationRole: m.role, lifecycle: { state: 'current' },
-        terminalTarget: { backend: 'herdr', kind: 'pane', targetId: m.pane }, session: { kind: 'pi-jsonl-path', locator: m.file }, issues: [],
+        terminalTarget: { backend: 'rex', kind: 'block', targetId: m.pane }, session: { kind: 'pi-jsonl-path', locator: m.file }, issues: [],
       })) });
       writeFileSync(observationPath, JSON.stringify(observation));
     }
@@ -156,7 +156,7 @@ function harnessSeed(name) {
   }));
 }
 
-/** A third reader-team Worker: a busy Session file plus its Herdr pane, both inside the disposable demo dir. */
+/** A third reader-team Worker: a busy Session file plus its carrier block, both inside the disposable demo dir. */
 function addWorker(state) {
   const id = 'sess-verify-worker-3', t = new Date().toISOString();
   const dir = join(state.demo, 'agent/sessions/--work-verify-team--');
@@ -166,9 +166,9 @@ function addWorker(state) {
     { type: 'session', version: 3, id, timestamp: t, cwd: '/work/verify-team' },
     { type: 'message', id: `${id}-u`, parentId: null, timestamp: t, message: { role: 'user', content: [{ type: 'text', text: 'Synthetic Worker 3: run the reader checks' }], timestamp: Date.parse(t) } },
   ].map(r => JSON.stringify(r)).join('\n') + '\n');
-  const path = join(state.demo, 'state.json'), herdr = JSON.parse(readFileSync(path, 'utf8'));
-  herdr.agents.push({ pane_id: 'w1:p9', workspace_id: 'w1', tab_id: 'w1:t1', name: 'w1:p9', terminal_title_stripped: 'π worker 3', cwd: '/work/verify-team', agent_status: 'working', focused: false, agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: file } });
-  writeFileSync(path, JSON.stringify(herdr));
+  const path = join(state.demo, 'state.json'), carrier = JSON.parse(readFileSync(path, 'utf8'));
+  carrier.agents.push({ pane_id: 'w1:p9', workspace_id: 'w1', tab_id: 'w1:t1', label: 'π worker 3', cwd: '/work/verify-team', agent_status: 'working', agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: file } });
+  writeFileSync(path, JSON.stringify(carrier));
   return { thread: `pi:${id}`, pane: 'w1:p9' };
 }
 
@@ -460,7 +460,7 @@ function jsonParts(value, keys = new Set(), strings = []) {
 }
 
 /**
- * A21: two Sessions, written only inside the disposable demo dir. The running Session has a working Herdr pane and a
+ * A21: two Sessions, written only inside the disposable demo dir. The running Session has a working carrier block and a
  * bash call without a result at its tail. The ended Session has no pane: one call followed by stop=aborted, and one
  * call followed by a later turn, neither with a result.
  */
@@ -494,10 +494,10 @@ function a21Rows(state) {
     runFile: file(r),
     // H's orphan-pane-red restores its own copy of state.json, so re-add the pane whenever it is missing.
     ensurePane() {
-      const path = join(state.demo, 'state.json'), herdr = JSON.parse(readFileSync(path, 'utf8'));
-      if (herdr.agents.some(a => a.pane_id === A21.pane)) return;
-      herdr.agents.push({ pane_id: A21.pane, workspace_id: 'w1', tab_id: 'w1:t1', name: A21.pane, terminal_title_stripped: 'π a21 run', cwd: '/work/verify-a21', agent_status: 'working', focused: false, agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: file(r) } });
-      writeFileSync(path, JSON.stringify(herdr));
+      const path = join(state.demo, 'state.json'), carrier = JSON.parse(readFileSync(path, 'utf8'));
+      if (carrier.agents.some(a => a.pane_id === A21.pane)) return;
+      carrier.agents.push({ pane_id: A21.pane, workspace_id: 'w1', tab_id: 'w1:t1', label: 'π a21 run', cwd: '/work/verify-a21', agent_status: 'working', agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: file(r) } });
+      writeFileSync(path, JSON.stringify(carrier));
     },
     result: () => appendFileSync(file(r), JSON.stringify({ type: 'message', id: `${r}-o`, parentId: `${r}-a`, timestamp: new Date().toISOString(), message: { role: 'toolResult', toolCallId: `${r}-c`, toolName: 'bash', content: [{ type: 'text', text: 'A21-done' }], isError: false, timestamp: Date.now() } }) + '\n'),
   };
@@ -568,9 +568,9 @@ async function addCommandSession(state, { id = 'sess-verify-a27', pane = 'w1:p27
   const controlDir = join(state.demo, 'agent/hc-control');
   mkdirSync(controlDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(controlDir, `${id}.json`), JSON.stringify({ schema: 'hc-control/1', sessionId: id, sessionFile: file, socket, pid: process.pid, nonce, startedAt: Date.now(), version: 'verify' }));
-  const path = join(state.demo, 'state.json'), herdr = JSON.parse(readFileSync(path, 'utf8'));
-  herdr.agents.push({ pane_id: pane, workspace_id: 'w1', tab_id: 'w1:t1', name: pane, terminal_title_stripped: `π ${id}`, cwd: '/work/verify-a27', agent_status: 'idle', focused: false, agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: file } });
-  writeFileSync(path, JSON.stringify(herdr));
+  const path = join(state.demo, 'state.json'), carrier = JSON.parse(readFileSync(path, 'utf8'));
+  carrier.agents.push({ pane_id: pane, workspace_id: 'w1', tab_id: 'w1:t1', label: `π ${id}`, cwd: '/work/verify-a27', agent_status: 'idle', agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: file } });
+  writeFileSync(path, JSON.stringify(carrier));
   const userTexts = () => readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(r => r.type === 'message' && r.message.role === 'user').map(r => r.message.content[0].text);
   const close = () => { server.close(); rmSync(socket, { force: true }); };
   // `upgrade` stands for the owner updating pi-hc-control and running /reload: the same socket now reports this build.
@@ -579,7 +579,7 @@ async function addCommandSession(state, { id = 'sess-verify-a27', pane = 'w1:p27
 
 export const journeys = [
   {
-    id: 'H', feature: 'h-live-sessions.md', title: 'Smoke: every live Herdr Pi agent is a live Session',
+    id: 'H', feature: 'h-live-sessions.md', title: 'Smoke: every live carrier Pi agent is a live Session',
     async run(j) {
       const started = Date.parse(j.state.startedAt);
       // Row i: the demo Host's agent pid holds for all of H.
@@ -588,22 +588,22 @@ export const journeys = [
       // The two controls run their own hubs; start both now so their wait overlaps the steps before them.
       const outage = seedScript('agent-recovery.ts'), backlog = seedScript('backlog-seed.ts');
       try {
-        await j.step('live-after-start', 'Compare herdr agent list (Pi agents) with the threads topic after hub start', async () => {
+        await j.step('live-after-start', 'Compare the carrier\'s Pi agents with the threads topic after hub start', async () => {
           const report = await liveSessionsMatch(j.state, started + LIVE_MS);
           return { ...report, msAfterStart: Date.now() - started };
-        }, { expectSide: s => assert.equal(s.herdrTotal, 0, 'the smoke check sent a Herdr action'), alone: false });
+        }, { expectSide: s => assert.equal(s.carrierTotal, 0, 'the smoke check sent a carrier action'), alone: false });
         await j.step('worker-joins', 'Start a third reader-team Worker pane; its Session must join live and busy', async () => {
           const at = Date.now(), added = await addFixture(j, () => addWorker(j.state), r => [r.thread]);
           const report = await liveSessionsMatch(j.state, at + LIVE_MS);
           return { ...added, ...report, msToJoin: Date.now() - at };
         });
-        await j.step('orphan-pane-red', 'Negative control: a Herdr Pi pane without a Session must turn the check red', async () => {
-          const path = join(j.state.demo, 'state.json'), herdr = JSON.parse(readFileSync(path, 'utf8'));
-          const orphan = { ...herdr.agents.find(a => a.pane_id === 'w1:p9'), pane_id: 'w1:p10', name: 'w1:p10', agent_session: { kind: 'path', agent: 'pi', value: join(j.state.demo, 'missing.jsonl') } };
-          writeFileSync(path, JSON.stringify({ ...herdr, agents: [...herdr.agents, orphan] }));
+        await j.step('orphan-pane-red', 'Negative control: a carrier Pi block without a Session must turn the check red', async () => {
+          const path = join(j.state.demo, 'state.json'), carrier = JSON.parse(readFileSync(path, 'utf8'));
+          const orphan = { ...carrier.agents.find(a => a.pane_id === 'w1:p9'), pane_id: 'w1:p10', agent_session: { kind: 'path', agent: 'pi', value: join(j.state.demo, 'missing.jsonl') } };
+          writeFileSync(path, JSON.stringify({ ...carrier, agents: [...carrier.agents, orphan] }));
           let error;
           try { await liveSessionsMatch(j.state, Date.now() + 4000, 2000); } catch (e) { error = e.message; }
-          // Remove only the orphan from the current file: journeys share this Herdr state, and restoring the old
+          // Remove only the orphan from the current file: journeys share this carrier state, and restoring the old
           // snapshot would drop panes that other journeys added meanwhile.
           const now = JSON.parse(readFileSync(path, 'utf8'));
           writeFileSync(path, JSON.stringify({ ...now, agents: now.agents.filter(a => a.pane_id !== orphan.pane_id) }));
@@ -611,7 +611,7 @@ export const journeys = [
           assert.match(error, /"pane":"w1:p10".*"problem":"missing"/);
           return { red: error.slice(0, 160) };
         });
-        await j.step('outage-recovery', 'On a separate hub, stop Herdr for 2 s, then kill the Host agent; rows and panes must match again within 60 s', async () => {
+        await j.step('outage-recovery', 'On a separate hub, stop the carrier for 2 s, then kill the Host agent; rows and panes must match again within 60 s', async () => {
           const verdict = await outage;
           assert(verdict.ok, verdict.reason);
           return verdict;
@@ -665,11 +665,11 @@ export const journeys = [
         await listed(thread);
         return { thread };
       });
-      await j.step('old-but-live', 'Add a Session with 10-day-old entries that runs in a working Herdr pane now', async () => {
+      await j.step('old-but-live', 'Add a Session with 10-day-old entries that runs in a working carrier block now', async () => {
         const { thread, file } = scopeSession('oldlive', 10 * 86_400_000, false);
-        const path = join(j.state.demo, 'state.json'), herdr = JSON.parse(readFileSync(path, 'utf8'));
-        herdr.agents.push({ pane_id: 'w1:p31', workspace_id: 'w1', tab_id: 'w1:t1', name: 'w1:p31', terminal_title_stripped: 'π old live', cwd: '/work/verify-oldlive', agent_status: 'working', focused: false, agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: file } });
-        writeFileSync(path, JSON.stringify(herdr));
+        const path = join(j.state.demo, 'state.json'), carrier = JSON.parse(readFileSync(path, 'utf8'));
+        carrier.agents.push({ pane_id: 'w1:p31', workspace_id: 'w1', tab_id: 'w1:t1', label: 'π old live', cwd: '/work/verify-oldlive', agent_status: 'working', agent: 'pi', agent_session: { kind: 'path', agent: 'pi', value: file } });
+        writeFileSync(path, JSON.stringify(carrier));
         await assertEventually(async () => (await threadsOf(j.state)).some(t => t.id === thread && t.live), `the Host does not list ${thread} as live`, 20_000);
         return { thread };
       });
@@ -684,7 +684,7 @@ export const journeys = [
       await j.step('sessions-listed', 'Read the sidebar', async () => {
         // Other journeys add Sessions at any time, so every comparison uses counts from one read of the page.
         // Every Session the top bar counts appears in the sidebar: visible rows, Workers folded under a collapsed
-        // leader ([data-worker-count]), and the rows of a closed "Not in a pane (N)" group.
+        // leader ([data-worker-count]), and the rows of a closed "Not in a block (N)" group.
         await p.locator('.side-scroll .row[data-thread]').first().waitFor();
         const read = () => p.evaluate(() => {
           const side = document.querySelector('.side-scroll');
@@ -701,7 +701,7 @@ export const journeys = [
         const counted = s => s.rows + s.folded + s.unplacedClosed;
         let seen;
         await assertEventually(async () => { seen = await read(); return seen.rows > 0 && counted(seen) === seen.total && seen.inScope === seen.total; }, 'sidebar does not list every counted Session').catch(() => {});
-        assert.equal(counted(seen), seen.total, `sidebar ${seen.rows} rows + ${seen.folded} folded Workers + ${seen.unplacedClosed} in a closed "Not in a pane" ≠ ${seen.total} Sessions`);
+        assert.equal(counted(seen), seen.total, `sidebar ${seen.rows} rows + ${seen.folded} folded Workers + ${seen.unplacedClosed} in a closed "Not in a block" ≠ ${seen.total} Sessions`);
         assert.equal(seen.inScope, seen.total, `the host hint says ${seen.inScope} Sessions in scope; the heading says ${seen.total}`);
         // Expand all Teams: the folded Workers become rows. One click expands only when every Team is collapsed, and a
         // Team that starts later (journey S) arrives collapsed, so click until nothing is folded.
@@ -715,9 +715,9 @@ export const journeys = [
         }, 'expanded sidebar does not list every counted Session').catch(() => {});
         assert.equal(open.folded, 0, `${open.folded} Workers still folded after Expand all`);
         // Journeys S and H add Sessions to the shared demo hub meanwhile; compare with the total read at the same time.
-        assert.equal(open.rows + open.unplacedClosed, open.total, `expanded sidebar ${open.rows} rows + ${open.unplacedClosed} in a closed "Not in a pane" ≠ ${open.total} Sessions`);
+        assert.equal(open.rows + open.unplacedClosed, open.total, `expanded sidebar ${open.rows} rows + ${open.unplacedClosed} in a closed "Not in a block" ≠ ${open.total} Sessions`);
         return { ...seen, expandedRows: open.rows };
-      }, { expectSide: s => assert.equal(s.herdrTotal, 0, 'reading AmPi sent a Herdr action'), alone: false });
+      }, { expectSide: s => assert.equal(s.carrierTotal, 0, 'reading AmPi sent a carrier action'), alone: false });
       await p.clock.setSystemTime(new Date());
       await j.step('timeline-data', 'Choose Timeline', async () => {
         await j.goto(timeline);
@@ -1962,7 +1962,7 @@ export const journeys = [
         const folded = await leaders.evaluateAll(rows => rows.reduce((n, r) => n + Number(r.querySelector('[data-worker-count]')?.textContent.replace(/[^\d]/g, '') ?? 0), 0));
         await assertEventually(async () => (await workers()) > 0 && (await p.locator('.side-scroll [data-worker-count]').count()) === 0, 'Expand all left Teams folded');
         return { label: await all.innerText(), workers: await workers(), foldedBefore: folded };
-      }, { expectSide: s => assert.equal(s.herdrTotal, 0, 'folding Teams sent a Herdr action'), alone: false });
+      }, { expectSide: s => assert.equal(s.carrierTotal, 0, 'folding Teams sent a carrier action'), alone: false });
     },
   },
   {

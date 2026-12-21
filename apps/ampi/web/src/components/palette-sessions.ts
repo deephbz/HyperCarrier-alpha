@@ -1,10 +1,13 @@
-/** The ⌘K palette's Session search: a match ranks by where it starts in a Team, Worker or Session name, then by recency. */
-type Thread = { title?: string; updatedAt: number; team?: { teamId: string; worker?: string } };
+/**
+ * The ⌘K palette's Session search: a query equal to a Session's ID ranks first (a pin without a title finds by ID);
+ * other matches rank by where they start in a Team, Worker or Session name, then by recency.
+ */
+type Thread = { id: string; title?: string; updatedAt: number; team?: { teamId: string; worker?: string } };
 
 /** Ranked Sessions for `query`; an empty query lists the most recently updated Sessions. */
 export function paletteSessions<H, T extends Thread>(data: readonly { host: H; threads: readonly T[] }[], query: string, limit = 30): { host: H; t: T }[] {
 	const needle = query.trim().toLowerCase();
-	const rank = (t: T) => [t.team?.teamId ?? "", t.team?.worker ?? "", t.title ?? ""].reduce((best, value) => {
+	const rank = (t: T) => needle && t.id.toLowerCase() === needle ? -1 : [t.team?.teamId ?? "", t.team?.worker ?? "", t.title ?? ""].reduce((best, value) => {
 		const lower = value.toLowerCase();
 		const at = lower.indexOf(needle);
 		if (at < 0) return best;

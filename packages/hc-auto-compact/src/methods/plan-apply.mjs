@@ -1,34 +1,19 @@
 // Turn an agent's compaction plan into the compaction summary text and details.
 // Foreground and background planning share this assembly path.
 
-import { mkdirSync, writeFileSync } from "node:fs";
 import { estimateTokens } from "./manifest.mjs";
-import { assembleSummary, renderDroppedIndex, renderHandoffRecord, renderKeptRounds, renderRarebitRecord, resolveKeep } from "./assemble.mjs";
+import { assembleSummary, renderHandoffRecord, renderKeptRounds, renderRarebitRecord, renderRecentDropped, resolveKeep } from "./assemble.mjs";
 
 export const PLAN_TOOL = "compaction_plan";
-
-/** Save each dropped round's full output under `dir`; returns label -> path. */
-export function writeStubFiles(dir, dropped) {
-  const paths = new Map();
-  if (!dir) return paths;
-  mkdirSync(dir, { recursive: true });
-  for (const round of dropped) {
-    const file = `${dir}/${round.label}.txt`;
-    writeFileSync(file, `# ${round.name} ${JSON.stringify(round.args)}${round.isError ? " (error)" : ""}\n\n${round.resultText}`);
-    paths.set(round.label, file);
-  }
-  return paths;
-}
 
 /**
  * @param {{summary: string, keep: string[], handoff?: string}} plan
  * @param {object[]} rounds manifest rounds the plan's labels refer to
  * @param {object[]} branchEntries entries the conversation record covers
  * @param {object} options keepset options (mode, budgets)
- * @param {string|undefined} stubDir where dropped outputs are saved; undefined saves nothing
  * @returns {{summary: string, details: object, view: object}} view is the human projection of the plan
  */
-export function applyPlan({ plan, rounds, branchEntries, options, stubDir }) {
+export function applyPlan({ plan, rounds, branchEntries, options }) {
   const { kept, unknown, overBudget, tokens: keptTokens } = resolveKeep(
     rounds,
     options.mode === "keepset" ? plan.keep : [],
@@ -36,7 +21,6 @@ export function applyPlan({ plan, rounds, branchEntries, options, stubDir }) {
   );
   const keptSet = new Set(kept.map((round) => round.label));
   const dropped = rounds.filter((round) => !keptSet.has(round.label) && round.name !== PLAN_TOOL);
-  const stubPaths = writeStubFiles(stubDir, dropped);
   const rarebit = renderRarebitRecord(branchEntries, {
     budgetTokens: options.rarebitBudgetTokens,
   });
@@ -48,8 +32,7 @@ export function applyPlan({ plan, rounds, branchEntries, options, stubDir }) {
     handoffRecord,
     rarebit,
     keptText: renderKeptRounds(kept, options),
-    droppedText: renderDroppedIndex(dropped, stubPaths),
-    droppedSaved: stubPaths.size > 0,
+    droppedText: renderRecentDropped(dropped),
     mode: options.mode,
   });
   return {

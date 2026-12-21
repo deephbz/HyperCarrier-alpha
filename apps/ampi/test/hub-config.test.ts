@@ -1,6 +1,7 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -45,12 +46,36 @@ test("doctor notes: skipped durable Hosts and durable threads in the home each g
 	const skipped = configNotes(home, [{ id: "mac", label: "mac", kind: "local" }]);
 	assert.equal(skipped.length, 1);
 	assert.equal(skipped[0]!.what, "hub.json lists durable Host mac (local); this hub serves Pi Hosts only and skips them");
-	assert.match(skipped[0]!.fix, /release\/durable/);
+	assert.match(skipped[0]!.fix, /durable line is frozen \(see the README\).*release\/durable v0\.2\.0-durable\.9.*When you no longer need them in release\/durable, remove the durable Hosts from hub\.json/);
 	mkdirSync(join(home, "threads", "t-1"), { recursive: true });
 	const lost = configNotes(home, []);
 	assert.equal(lost.length, 1);
 	assert.match(lost[0]!.what, /^1 durable thread in .*threads; this hub does not show them$/);
-	assert.match(lost[0]!.fix, /same AMPI_HOME/);
+	assert.match(lost[0]!.fix, /Converted threads appear as Pi Sessions/);
+	assert.doesNotMatch(lost[0]!.fix, /hub\.json/, "a thread note names no Host action");
+	// FRZ-4: the note names the action that clears it, and taking that action clears it.
+	const move = lost[0]!.fix.match(/When you no longer need them in release\/durable, archive them to clear this message: mv '([^']+)' '([^']+)'$/);
+	assert.ok(move, `the thread note names its clearing action: ${lost[0]!.fix}`);
+	assert.equal(move[1], join(home, "threads"));
+	renameSync(move[1]!, move[2]!);
+	assert.deepEqual(configNotes(home, []), [], "the archived threads raise no note");
+});
+
+test("doctor notes: the thread note's command runs as printed in a home with an apostrophe and an existing archive (failure: the quote broke the command; mv nested the threads in the old archive)", (t) => {
+	const home = join(mkdtempSync(join(tmpdir(), "hub-config-home-")), "o'brien home");
+	t.after(() => rmSync(join(home, ".."), { recursive: true, force: true }));
+	mkdirSync(join(home, "threads", "t-new"), { recursive: true });
+	mkdirSync(join(home, "threads-archive", "t-old"), { recursive: true });
+	const [note] = configNotes(home, []);
+	const command = note!.fix.split("archive them to clear this message: ")[1]!;
+	assert.match(command, /^mv /, `one command ends the note: ${note!.fix}`);
+	execFileSync("sh", ["-c", command]);
+	assert.equal(existsSync(join(home, "threads")), false, "the threads moved");
+	assert.deepEqual(readdirSync(join(home, "threads-archive")), ["t-old"], "the existing archive is untouched");
+	const fresh = readdirSync(home).filter((name) => name !== "threads-archive");
+	assert.equal(fresh.length, 1, `one fresh archive: ${fresh.join(", ")}`);
+	assert.deepEqual(readdirSync(join(home, fresh[0]!)), ["t-new"], "the fresh archive holds the moved threads");
+	assert.deepEqual(configNotes(home, []), [], "the archived threads raise no note");
 });
 
 test("host setup prompt: the agent edits the hub.json this hub reads, adds a Pi Host, restarts the hub (it reads hub.json only at start), and checks the Host connects (failure: the prompt named the default path; the agent's shell lacks the hub's AMPI_HOME)", () => {

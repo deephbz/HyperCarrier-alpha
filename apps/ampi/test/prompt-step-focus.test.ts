@@ -4,9 +4,7 @@ import { test } from "node:test";
 import { ENGINES, open } from "./resize-edges-fixture.ts";
 import { engineSkip } from "./engines.ts";
 import type { Page, WebSocketRoute } from "playwright";
-// @ts-ignore: pi-hc-control is plain ESM.
 import { IMAGE_LIMITS } from "@hypercarrier/pi-hc-control/control";
-// @ts-ignore: browser fixture adapter is plain ESM.
 import { routeFixture } from "../scripts/ux/fixtures.mjs";
 
 declare global {

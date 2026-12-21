@@ -9,9 +9,9 @@ import type { InjectedMessage, PiEntry } from "../../../src/shared/protocol.ts";
 import type { ThreadSummary } from "../../../src/shared/protocol.ts";
 import { openCalls } from "../../../src/shared/tool-state.ts";
 import { findHost, hub, readVersioned, refusal, useHosts, useTopic } from "../client.ts";
-import { hostKind } from "../host-kinds.ts";
+import { hostKind, needsInputNote } from "../host-kinds.ts";
 import { useThreadSurface } from "../shell-slots.ts";
-import { INDEXING, NOT_FOUND, STALE_VERSION } from "../../../src/shared/protocol.ts";
+import { INDEXING, NOT_FOUND, STALE_VERSION, needsInput } from "../../../src/shared/protocol.ts";
 import { entryId, entryState, flushEntry, navigate, noteEntry, revealStore } from "../nav.ts";
 import { ACTIVITY_LABEL, MOD, attentionOf, clock, go, href, money, tokens } from "../util.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -37,7 +37,7 @@ import { dispatchKeyAction, handleRegionScrollKey, isEditableTarget, isScrollKey
 import { useFocusIntent, useFocusPlacement } from "../context.ts";
 import { touchAxis } from "../touch-axis.ts";
 
-// biome-ignore lint: live and inbox docs are loosely typed JSON
+// Live and inbox docs are loosely typed JSON.
 type Any = any;
 
 
@@ -450,8 +450,11 @@ export function ThreadView({
 		if (viewArrived) perfMarkPainted("switch-done");
 	}, [viewArrived]);
 	const hostState = findHost(useHosts().hosts, host);
-	// `reader`: the Host kind serves HostOps and reader views (Find, Rarebit, Arc, history pages). `pi`: Herdr runs it.
-	const { reader, herdr: pi } = hostKind(hostState);
+	// `reader`: the Host kind serves HostOps and reader views (Find, Rarebit, Arc, history pages). `pi`: a carrier runs it.
+	const kind = hostKind(hostState);
+	const { reader, carrier } = kind;
+	const target = kind.target ?? "pane";
+	const pi = Boolean(carrier);
 	const surface = useThreadSurface(host);
 	// Find opens at the reader's place.
 	const find = useSessionFind(host, threadId, () => readingEntry(scroller.current), view);
@@ -617,7 +620,7 @@ export function ThreadView({
 			cancelAnimationFrame(frame);
 			clearTimeout(timer);
 		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		// Runs once per Session open, by design; it reads the other values as of that open.
 	}, [host, threadId]);
 	// Remember the reader's place as they scroll (once a frame), so leaving and coming back lands there again.
 	const saving = useRef(0);
@@ -902,7 +905,6 @@ export function ThreadView({
 		};
 		// Re-run on each request, when the first view arrives, on Retry, and at each new version while the Host indexes;
 		// not on every live update.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [want?.seq, threadId, Boolean(view), jumpAttempt, waitingIndex]);
 	// History, the paint limit and the opened folds commit before the target is looked up; it may also render a frame
 	// later (a fold opens in its own effect). Then the target stays centred while layout settles (images, bodies), and is
@@ -963,7 +965,7 @@ export function ThreadView({
 			root.removeEventListener("pointerdown", stop);
 			root.removeEventListener("keydown", stop);
 		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		// Runs once per jump; it reads the other values as of that jump.
 	}, [jump, threadId, want?.seq]);
 	const busy = Boolean((view?.live as Any)?.run);
 	// Opening a Session, and watching it update, counts as having seen its answers (Timeline "needs you").
@@ -993,7 +995,6 @@ export function ThreadView({
 	} : undefined);
 	const closeFind = () => { readerMoved(); find.close(); focusIntent("find.close"); };
 	// A reveal from elsewhere (a link, a prompt step, the rail) shows the full transcript.
-	// eslint-disable-next-line react-hooks/exhaustive-deps
 	useEffect(() => { if (want) find.endFilter(); }, [want?.seq]);
 	const paneActions = pi && summary?.live && summary.location?.pane ? summary : undefined;
 	const MenuItems = summary?.live ? surface.menuItems : undefined;
@@ -1004,7 +1005,7 @@ export function ThreadView({
 	const secondary = (place: "bar" | "menu") => {
 		const btn = place === "bar" ? "btn ghost small" : undefined;
 		return <>
-			{pi && summary && !summary.live && <button className={btn} title="Start Pi on this Session again, in a Herdr pane" onClick={() => setResuming(true)}>Resume</button>}
+			{pi && summary && !summary.live && <button className={btn} title={`Start Pi on this Session again, in a ${carrier} ${target}`} onClick={() => setResuming(true)}>Resume</button>}
 			{reader && <RarebitControls host={host} threadId={threadId} panel={panel} setPanel={setPanel} beforeLensChange={beforeLensChange} place={place} />}
 		</>;
 	};
@@ -1052,14 +1053,14 @@ export function ThreadView({
 							{MenuItems && <MenuItems host={host} threadId={threadId} summary={summary} hostState={hostState} close={() => setClosing(true)} />}
 							{paneActions && (
 								<>
-									<button title={`Start another agent in a pane beside this one (${MOD}N)`} onClick={() => window.dispatchEvent(new Event("ampi:new"))}>
+									<button title={`Start another agent in a ${target} beside this one (${MOD}N)`} onClick={() => window.dispatchEvent(new Event("ampi:new"))}>
 										New agent beside
 									</button>
-									<button title="Stop Pi and start it again in this pane on the same Session; settings, extensions, model catalogs and the Pi build load fresh" disabled={paneActions.relaunching} onClick={() => setRelaunching(true)}>
+									<button title={`Stop Pi and start it again in this ${target} on the same Session; settings, extensions, model catalogs and the Pi build load fresh`} disabled={paneActions.relaunching} onClick={() => setRelaunching(true)}>
 										Relaunch Pi…
 									</button>
-									<button title="Stop Pi and free its Herdr pane; Resume starts it again" onClick={() => setClosing(true)}>
-										Close pane…
+									<button title={`Stop Pi and free its ${carrier} ${target}; Resume starts it again`} onClick={() => setClosing(true)}>
+										Close {target}…
 									</button>
 								</>
 							)}
@@ -1224,8 +1225,8 @@ export function ThreadView({
 				<div className="attn-note" role="status">
 					{attentionOf(summary).map((a, i) => (
 						<div key={i}>
-							<strong>{a.source === "Herdr" ? "The pane is waiting for input" : a.source === "error" ? "The last turn failed" : `${a.source} says it needs you`}</strong>
-							<span>{a.source === "Herdr" ? " · answer in the composer, or open the pane in Herdr" : ` · ${a.reason}`}</span>
+							<strong>{needsInput([a]) ? needsInputNote(kind, summary.location).title : a.source === "error" ? "The last turn failed" : `${a.source} says it needs you`}</strong>
+							<span>{needsInput([a]) ? ` · ${needsInputNote(kind, summary.location).hint}` : ` · ${a.reason}`}</span>
 						</div>
 					))}
 				</div>

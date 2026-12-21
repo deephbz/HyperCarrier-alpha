@@ -1,6 +1,7 @@
 // Timeline renders ingestion-time aggregates. Exact navigation is an indexed query;
 // Host-wide subscriptions carry at most 64 citation hints per Session.
 import type { TimelineSession, TimelineValue } from "../../shared/timeline.ts";
+import { needsInput } from "../../shared/protocol.ts";
 import { sourceStatus, type PiView, type PiViewContext } from "./types.ts";
 
 const BUCKET_MS = 15 * 60_000;
@@ -24,7 +25,7 @@ export function timeline(ctx: PiViewContext): TimelineValue {
    return [];
   }
   const summary = s.summary, { stopped, ...data } = s.data.timeline;
-  const blocked = Boolean(summary?.attention?.some((a) => a.source === "Herdr" && a.reason === "needs input"));
+  const blocked = needsInput(summary?.attention);
   return [{ source: sourceStatus(s), threadId: s.threadId, ref: s.ref, title: summary?.title ?? s.threadId, cwd: summary?.cwd ?? "", live: Boolean(summary?.live), blocked, messages: s.data.rarebit.count,
    waiting: blocked || (stopped && Boolean(summary?.live) && (summary?.activity ?? "idle") === "idle"),
    ...(summary?.team ? { team: summary.team.teamId, role: summary.team.role } : {}), ...data }];

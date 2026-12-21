@@ -163,7 +163,7 @@ function checkedTransitions() { return [
   { from: 'S04.l', to: 'S04.u', matches: /^(?:\d+ tool calls?|thinking) ·/ },
   { from: 'S05.a', to: 'S05.c', matches: /^Graph$/ },
   { from: 'S06.d', to: 'S06.e', matches: /^Build arc$/ },
-  { from: 'S07.a', to: 'S07.b', matches: /^New workspace$/ },
+  { from: 'S07.a', to: 'S07.b', matches: /^New Rex session$/ },
   { from: 'S01.a', to: 'S08.a', matches: /^Remote host \(\?\)$/ },
 ]; }
 function makeEdges(nodes) {
@@ -179,7 +179,7 @@ function makeEdges(nodes) {
       target = panel === 'rarebit' ? 'S04.a' : panel === 'team' ? 'S05.a' : canonical.get(e.href.split('?')[0]) ?? (e.href.includes('/t/') ? 'S03.a' : e.href.includes('/arcs/') ? 'S06.d' : n.id);
       kind = 'navigation'; evidence = 'declared href; representative destination';
     } else {
-      const rules = [[/^More actions$/, 'S03.i'], [/^Models$/, 'S04.c'], [/^Diagnosis/, 'S04.d'], [/^Graph$/, 'S05.c'], [/^List$/, 'S05.a'], [/^New workspace$/, 'S07.b'], [/^\+ New agent|^New agent beside|^New thread|^\+ New thread/, 'S07.a'], [/^Close pane…|^Stop Pi and free/, 'S07.d'], [/^Remote host \(\?\)$/, 'S08.a'], [/^Hide continuations$/, 'S04.b'], [/^Chat$/, 'S04.l'], [/^Full$/, 'S04.a'], [/^Ask$/, 'S04.i'], [/^End$/, 'S04.a'], [/^Build arc$/, 'S06.e']];
+      const rules = [[/^More actions$/, 'S03.i'], [/^Models$/, 'S04.c'], [/^Diagnosis/, 'S04.d'], [/^Graph$/, 'S05.c'], [/^List$/, 'S05.a'], [/^New Rex session$/, 'S07.b'], [/^\+ New agent|^New agent beside|^New thread|^\+ New thread/, 'S07.a'], [/^Close pane…|^Stop Pi and free/, 'S07.d'], [/^Remote host \(\?\)$/, 'S08.a'], [/^Hide continuations$/, 'S04.b'], [/^Chat$/, 'S04.l'], [/^Full$/, 'S04.a'], [/^Ask$/, 'S04.i'], [/^End$/, 'S04.a'], [/^Build arc$/, 'S06.e']];
       const matched = rules.find(([test]) => test.test(name)); if (matched) target = matched[1];
       if (/^Cancel$|^Close$|^Done$/.test(name)) target = n.family.includes('dialogs') ? 'S03.a' : n.id;
     }

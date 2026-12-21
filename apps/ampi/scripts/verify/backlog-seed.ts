@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Hub } from "../../src/hub/hub.ts";
-import { fixture } from "../../test/pi-fixtures.ts";
+import { carrierConfig, carrierEnv, fixture } from "../../test/pi-fixtures.ts";
 
 const WebSocket = createRequire(import.meta.url)("ws");
 const TOKEN = "e".repeat(64);
@@ -41,7 +41,7 @@ writeFileSync(join(hostDir, "index.json"), JSON.stringify(index));
 for (const i of [7, 200]) appendFileSync(file(`old${i}`), user("again", "u39", `resumed old${i}`));
 for (const name of ["new-a", "new-b", "new-c"]) writeFileSync(file(name), session(`sess-${name}`, Date.now(), 3));
 const pane = (name: string, id: string) => ({
-	pane_id: id, workspace_id: "w1", tab_id: "w1:tA", name, terminal_title_stripped: `pi ${name}`, cwd: "/work", agent_status: "idle", focused: false, agent: "pi",
+	pane_id: id, workspace_id: "w1", tab_id: "w1:tA", label: name, cwd: "/work", agent_status: "idle", agent: "pi",
 	agent_session: { kind: "path", agent: "pi", value: file(name) },
 });
 f.setState({ sessionsDir: dir, workspaces: [{ workspace_id: "w1", label: "HC" }], tabs: [{ tab_id: "w1:tA", workspace_id: "w1", label: "Work" }], agents: [pane("new-a", "w1:p1"), pane("new-b", "w1:p2"), pane("old7", "w1:p3")] });
@@ -66,8 +66,8 @@ function threads(port: number): Promise<Record<string, any>> {
 }
 
 const hub = new Hub({ models: { rarebitAsk: "anthropic/claude-sonnet-5-5" }, hosts: [{ id: "devbox", label: "devbox", kind: "pi-local", cacheDir,
-	agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 300, teamsMs: 0 },
-	env: { HOME: f.dir, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") } }] } as any, { token: TOKEN });
+	agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 300, teamsMs: 0, ...carrierConfig },
+	env: { HOME: f.dir, ...carrierEnv(f.dir) } }] } as any, { token: TOKEN });
 const started = Date.now();
 let result: Record<string, unknown> = { ok: false };
 try {

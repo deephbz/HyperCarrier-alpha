@@ -43,7 +43,7 @@ The hub link starts or updates the service through the remote agent. The agent r
 | receipt | the committed Arc, Build records and persistent warning state |
 | published loss | a new candidate that an accepted window could not add |
 
-Arc has no message predicate of its own. Rarebit owns selection and owner provenance ([D17](../../../docs/decisions.md#d17-arc-builds-only-from-rarebit-messages)). Arc reads no Team or Task data.
+Arc has no message predicate of its own. Rarebit owns selection and owner provenance. Arc reads no Team or Task data.
 
 ## Build and recovery
 
@@ -249,7 +249,7 @@ Service facts, correlated request outcomes and receipt revisions reach this pane
 
 ## Service operations and cutover
 
-The Host needs Node (or configured `remoteNode`), Perl for the lock, and Pi in the service environment. State lives under `<agentDir>/ampi-arc/`. One persistent lock inode fences the service for its lifetime. The Node service holds the lock after exec; model children do not inherit it. The lock owner alone cleans a stale socket.
+The Host needs Node (or configured `remoteNode`), Perl for the lock, and Pi in the service environment. State lives under `<agentDir>/ampi-arc/`. One persistent lock inode fences the service for its lifetime. The Node service holds the lock after exec; model children do not inherit it. The lock owner alone cleans a stale socket. [arc-lifecycle.md](arc-lifecycle.md) draws the launch, manage, resident and Host link states from the code; review a start or stop change against it.
 
 All AmPi clients and servers must run the same build. One service per Host user and agent directory serves every client. A hub link offers its streamed bundle and compares its build stamp with the service:
 

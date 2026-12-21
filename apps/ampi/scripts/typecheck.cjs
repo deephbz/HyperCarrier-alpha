@@ -2,9 +2,17 @@
 // Typecheck both projects with tsgo (TypeScript native preview) in parallel.
 // `--agree` also runs tsc and fails unless both compilers pass or fail alike
 // and report the same error set per project (tsc exits 2 where tsgo exits 1). `test:full` runs `--agree`;
-// `npm run typecheck:tsc` is the fallback when tsgo is unavailable or suspect. Both modes also run lint-casts.cjs.
+// `npm run typecheck:tsc` is the fallback when tsgo is unavailable or suspect. Both modes also run lint-casts.cjs and
+// lint-tests.cjs (the test-code ratchet).
+//
+// Without `--agree`, tsgo checks incrementally: each project keeps a build-info file (the file hashes and the
+// diagnostics of the last check) in this checkout's node_modules/.cache, keyed by the checkout's real path, so two
+// checkouts that share a node_modules never share one. tsgo compares file contents, not times, so an edit, a revert, a
+// branch switch or a deleted file is rechecked (test/typecheck-incremental.test.ts). `--agree` checks from scratch.
 require("./stdio-sync.cjs");
 const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
@@ -15,10 +23,21 @@ const bin = (compiler) => {
 	return path.join(path.dirname(require.resolve(`${name}/package.json`, { paths: [root] })), file);
 };
 
-function check(compiler, project) {
+/** The build-info file of `project` (a path relative to `cwd`) in the checkout at `cwd`. */
+function buildInfo(cwd, project) {
+	const checkout = createHash("sha256").update(fs.realpathSync(cwd)).digest("hex").slice(0, 16);
+	return path.join(cwd, "node_modules", ".cache", "ampi-typecheck", checkout, `${project.replace(/[^A-Za-z0-9.]+/g, "-")}.tsbuildinfo`);
+}
+
+/** The compiler arguments for `project`; `info` makes the check incremental with that build-info file. */
+const compilerArgs = (project, info) => ["-p", project, "--noEmit", "--pretty", "false", ...(info ? ["--incremental", "--tsBuildInfoFile", info] : [])];
+
+function check(compiler, project, incremental, cwd = root) {
 	return new Promise((resolve) => {
 		const start = process.hrtime.bigint();
-		const child = spawn(process.execPath, [bin(compiler), "-p", project, "--noEmit", "--pretty", "false"], { cwd: root });
+		const info = incremental ? buildInfo(cwd, project) : undefined;
+		if (info) fs.mkdirSync(path.dirname(info), { recursive: true });
+		const child = spawn(process.execPath, [bin(compiler), ...compilerArgs(project, info)], { cwd });
 		let output = "";
 		child.stdout.on("data", (chunk) => (output += chunk));
 		child.stderr.on("data", (chunk) => (output += chunk));
@@ -32,12 +51,12 @@ const errors = (output) => new Set(output.split("\n").map((line) => line.match(/
 async function main() {
 	const agree = process.argv.includes("--agree");
 	const compilers = agree ? ["tsgo", "tsc"] : ["tsgo"];
-	const lint = new Promise((resolve) => {
-		const child = spawn(process.execPath, [path.join(__dirname, "lint-casts.cjs")], { cwd: root, stdio: "inherit" });
+	const lints = ["lint-casts.cjs", "lint-tests.cjs"].map((script) => new Promise((resolve) => {
+		const child = spawn(process.execPath, [path.join(__dirname, script)], { cwd: root, stdio: "inherit" });
 		child.on("close", resolve);
-	});
-	const runs = await Promise.all(compilers.flatMap((compiler) => projects.map((project) => check(compiler, project))));
-	let failed = (await lint) !== 0;
+	}));
+	const runs = await Promise.all(compilers.flatMap((compiler) => projects.map((project) => check(compiler, project, !agree))));
+	let failed = (await Promise.all(lints)).some((status) => status !== 0);
 	for (const run of runs) {
 		if (run.compiler === "tsgo" || run.status !== 0) process.stdout.write(run.output);
 		console.log(`[typecheck] ${run.compiler} ${run.project}: exit ${run.status}, ${run.seconds.toFixed(1)}s`);
@@ -53,4 +72,5 @@ async function main() {
 	}
 	process.exit(failed ? 1 : 0);
 }
-main();
+if (require.main === module) main();
+module.exports = { buildInfo, check, errors };

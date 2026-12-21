@@ -1,4 +1,4 @@
-// Attention routing (the Herdr role AmPi takes over): when a thread starts needing the owner or a top-level run
+// Attention routing (the role AmPi took over from the Herdr sidebar): when a thread starts needing the owner or a top-level run
 // settles while the owner is elsewhere, raise one notification that opens the thread; keep the needs-you count on the
 // Dock badge (macOS shell) or the tab title (browser). Only transitions notify, never the initial state.
 import { useEffect, useRef } from "react";

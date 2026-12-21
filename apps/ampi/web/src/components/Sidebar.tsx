@@ -1,4 +1,4 @@
-import { DURABLE_RELEASE, type HerdrLayout, type ThreadSummary, type ThreadsState } from "../../../src/shared/protocol.ts";
+import { DURABLE_FROZEN, DURABLE_HOST_CLEAR, type CarrierLayout, type ThreadSummary, type ThreadsState } from "../../../src/shared/protocol.ts";
 import { PiHostSection } from "./PiSidebar.tsx";
 import { type HostState, useHosts, useSkippedHosts } from "../client.ts";
 import { MOD, href } from "../util.ts";
@@ -14,20 +14,20 @@ import { sidebarFooter } from "../slot-registry.ts";
  * `error`: why the Host ended or holds this list (pending or end frame); an ended list never loads further. The list
  * carries every other ThreadsState field as the Host sent it, so an augmented field reaches its view.
  */
-export type HostThreads = { host: HostState; threads: ThreadSummary[]; stale: boolean; layout?: HerdrLayout; error?: string } & Omit<ThreadsState, "threads" | "layout" | "backend">;
+export type HostThreads = { host: HostState; threads: ThreadSummary[]; stale: boolean; layout?: CarrierLayout; error?: string } & Omit<ThreadsState, "threads" | "layout" | "backend">;
 
 /** Why the browser has no hub, and the owner's next step; the client reconnects by itself (client.ts). */
 export function HubNotConnected() {
 	return <>Not connected to the hub. If it is running, open the link that <code>ampi open</code> prints: it carries this machine's access key.</>;
 }
 
-/** One line for the hub.json rows this hub skips: their Hosts and threads need the durable release. */
+/** One line for the hub.json rows this hub skips: durable Hosts of the frozen line (DURABLE_FROZEN). */
 function SkippedHosts() {
 	const skipped = useSkippedHosts();
 	if (!skipped.length) return null;
 	return (
 		<div className="host-note warn" data-skipped-hosts={skipped.map((host) => host.id).join(" ")}>
-			Not shown: {skipped.map((host) => host.label).join(", ")}. {DURABLE_RELEASE}
+			Not shown: {skipped.map((host) => host.label).join(", ")}. {DURABLE_FROZEN} {DURABLE_HOST_CLEAR}
 		</div>
 	);
 }

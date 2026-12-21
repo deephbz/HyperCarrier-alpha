@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-// @ts-ignore: the perf scripts are plain ESM.
 import { acquireRunLock } from "../scripts/perf/lock.mjs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
@@ -31,7 +31,7 @@ for (const mode of ["queued", "inherited", "focused", "SIGTERM", "SIGINT", "SIGH
 			const target = join(home, relative(root, file));
 			mkdirSync(dirname(target), { recursive: true }); cpSync(file, target);
 			const source = readFileSync(file, "utf8");
-			for (const match of source.matchAll(/(?:require\(|import\(|from\s+|import\s+)["'](\.\.?\/[^"']+)["']/g)) copy(resolve(dirname(file), match[1]!));
+			for (const match of source.matchAll(/(?:require(?:\.resolve)?\(|import\(|from\s+|import\s+)["'](\.\.?\/[^"']+)["']/g)) copy(resolve(dirname(file), match[1]!));
 		};
 		copy(resolve(runner));
 		writeFileSync(join(app, "test-lanes.json"), JSON.stringify({ fast: ["ok.test.cjs"] }));
@@ -40,7 +40,7 @@ for (const mode of ["queued", "inherited", "focused", "SIGTERM", "SIGINT", "SIGH
 		const timeout = mode === "timeout";
 		const release = await acquireRunLock("synthetic holder", { lock });
 		const child = spawn(process.execPath, [join(app, "scripts", "run-tests.cjs"), "fast", ...(mode === "focused" ? ["ok.test.cjs"] : [])], {
-			env: { ...process.env, HOME: home, TMPDIR: tmp, AMPI_PERF_HOME: perf, AMPI_GATE_SLOTS: "1", AMPI_PREFLIGHT_DONE: "1", AMPI_GATE_LOCK_HELD: mode === "inherited" ? "1" : "", AMPI_GATE_LOCK_TIMEOUT_MIN: timeout ? "0.01" : invalid ? ({ invalid: "oops", negative: "-1", empty: "", infinite: "Infinity" }[mode]) : "0", AMPI_TEST_FILE_TIMEOUT_MS: "10000" },
+			env: { ...process.env, HOME: home, TMPDIR: tmp, NODE_DISABLE_COMPILE_CACHE: "1", AMPI_PERF_HOME: perf, AMPI_GATE_SLOTS: "1", AMPI_PREFLIGHT_DONE: "1", AMPI_GATE_LOCK_HELD: mode === "inherited" ? "1" : "", AMPI_GATE_LOCK_TIMEOUT_MIN: timeout ? "0.01" : invalid ? ({ invalid: "oops", negative: "-1", empty: "", infinite: "Infinity" }[mode]) : "0", AMPI_TEST_FILE_TIMEOUT_MS: "10000" },
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		const exit = once(child, "close");
@@ -202,6 +202,86 @@ test("test runner: the shards of a lane are disjoint and together list every fil
 	assert.deepEqual(withCases.filter((file) => !engine.includes(file)), []);
 	const bad = spawnSync(process.execPath, [runner, "--list", "--shard=3/2"], { encoding: "utf8", timeout: 30_000 });
 	assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+});
+
+// An agent's inner loop runs only the tests its change can break (scripts/test-graph.cjs). A synthetic tree pins each
+// rule: a leaf selects its importer, a core module every dependent, a spawned script the file that names it.
+test("affected selection: a changed leaf selects its tests and a changed core module selects every dependent", (t) => {
+	const repo = mkdtempSync(join(tmpdir(), "ampi-affected-")), ampi = join(repo, "apps", "ampi");
+	t.after(() => rmSync(repo, { recursive: true, force: true }));
+	const put = (path: string, text: string) => { mkdirSync(dirname(join(ampi, path)), { recursive: true }); writeFileSync(join(ampi, path), text); return join(ampi, path); };
+	writeFileSync(join(repo, "package.json"), JSON.stringify({ workspaces: ["apps/*", "packages/*"] }));
+	mkdirSync(join(repo, "packages", "lib", "src"), { recursive: true });
+	writeFileSync(join(repo, "packages", "lib", "package.json"), JSON.stringify({ name: "@x/lib", exports: { "./core": { import: "./src/core.mjs" } } }));
+	const pkg = join(repo, "packages", "lib", "src", "core.mjs");
+	writeFileSync(pkg, "export const lib = 1;\n");
+	put("package.json", "{}");
+	const core = put("src/core.ts", 'import { lib } from "@x/lib/core";\nexport const core = lib;\n');
+	const mid = put("src/mid.ts", 'import { core } from "./core.ts";\nexport const mid = core;\n');
+	const leaf = put("src/leaf.ts", 'import { core } from "./core.ts";\nexport const leaf = core;\n');
+	const lone = put("src/lone.ts", "export const lone = 1;\n");
+	const script = put("scripts/worker.cjs", "process.exit(0);\n");
+	const view = put("web/src/view.tsx", "export const view = 1;\n");
+	const helper = put("test/helper.ts", 'export * from "../src/core.ts";\n');
+	const a = put("test/a.test.ts", 'import "../src/leaf.ts";\n');
+	const b = put("test/b.test.ts", 'import "../src/mid.ts";\n');
+	const c = put("test/c.test.ts", 'import "./helper.ts";\n');
+	const d = put("test/d.test.ts", 'const script = new URL("../scripts/" + "worker.cjs", import.meta.url);\n');
+	const e = put("test/e.test.ts", 'import "./a.test.ts";\n');
+	const files = [a, b, c, d, e];
+	const { affected } = createRequire(import.meta.url)(join(scripts, "test-graph.cjs"));
+	const select = (changed: string, deleted = false) => {
+		const result = affected([{ path: changed, deleted }], files, { ampiRoot: ampi, repoRoot: repo, browserFiles: [d] });
+		return result.all ? "all" : result.files.map((file: string) => relative(join(ampi, "test"), file));
+	};
+	assert.deepEqual(select(leaf), ["a.test.ts", "e.test.ts"], "a leaf selects its importer and the file that imports that test");
+	assert.deepEqual(select(core), ["a.test.ts", "b.test.ts", "c.test.ts", "e.test.ts"], "a core module selects every dependent");
+	assert.deepEqual(select(pkg), ["a.test.ts", "b.test.ts", "c.test.ts", "e.test.ts"], "a workspace package's source counts as imported");
+	assert.deepEqual(select(helper), ["c.test.ts"]);
+	assert.deepEqual(select(b), ["b.test.ts"], "a changed test selects itself");
+	assert.deepEqual(select(script), ["d.test.ts"], "a script that a test names, not imports");
+	assert.deepEqual(select(view), ["d.test.ts"], "a web change selects the browser files");
+	assert.deepEqual(select(join(ampi, "docs.md")), []);
+	assert.deepEqual(select(join(repo, "packages", "other", "x.ts")), [], "a file outside AmPi that no test loads");
+	assert.equal(select(lone), "all", "a source file no test reaches is run by a computed path: keep the lane");
+	assert.equal(select(join(repo, "package.json")), "all", "the repository root reaches every install");
+	assert.equal(select(join(ampi, "package.json")), "all", "an AmPi config the graph cannot place");
+	assert.equal(select(mid, true), "all", "a deleted source file hides its importers");
+	// The command line: a revision git does not know stops the run, not a silently empty selection.
+	const bad = spawnSync(process.execPath, [runner, "--list", "--affected=no-such-revision-xyz"], { encoding: "utf8", timeout: 30_000 });
+	assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+	assert.match(bad.stderr, /--affected=no-such-revision-xyz: git diff failed/);
+});
+
+// The smoke lane is the fast files that were quick here before; the timing cache is the owner's home, so a fresh HOME
+// with its own cache pins it. A probe run selects Chromium unless the caller chose, and drops cached times of files
+// that no longer exist (npm run eta once summed 174 of them).
+test("test runner: smoke lists quick fast files, a probe run selects Chromium, and absent files leave the timing cache", (t) => {
+	const home = mkdtempSync(join(tmpdir(), "ampi-smoke-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const fast = execFileSync(process.execPath, [runner, "--list", "fast"], { encoding: "utf8" }).split("\n").filter(Boolean);
+	const [quick, slow] = fast;
+	const cache = join(home, ".cache", "ampi-test", "times.json");
+	mkdirSync(dirname(cache), { recursive: true });
+	const probe = join(home, "engine.test.ts");
+	writeFileSync(probe, 'import { test } from "node:test";\ntest("engine", () => { console.log("ENGINES=" + process.env.AMPI_TEST_ENGINES); });\n');
+	writeFileSync(cache, JSON.stringify({ ...Object.fromEntries(fast.map((file) => [file, 100])), [slow]: 60_000, "gone.test.ts": 5000 }));
+	const { AMPI_TEST_ENGINES: _engines, ...inherited } = process.env;
+	const env = { ...inherited, HOME: home, AMPI_PREFLIGHT_DONE: "1" };
+	const smoke = execFileSync(process.execPath, [runner, "--list", "smoke"], { encoding: "utf8", env }).split("\n").filter(Boolean);
+	assert.ok(smoke.includes(quick) && !smoke.includes(slow), smoke.join(" "));
+	assert.ok(smoke.every((file) => fast.includes(file)), "smoke is part of fast");
+	const run = spawnSync(process.execPath, [runner, probe], { encoding: "utf8", timeout: 60_000, env });
+	assert.equal(run.status, 0, run.stdout + run.stderr);
+	assert.match(run.stdout, /^engines: chromium \(probe run default/m);
+	assert.match(run.stdout, /ENGINES=chromium/);
+	const times = JSON.parse(readFileSync(cache, "utf8"));
+	assert.equal(times["gone.test.ts"], undefined, "an absent file's time is pruned");
+	assert.equal(times[slow], 60_000, "a lane file's time stays");
+	assert.ok(times[probe] > 0, "the probe file's own time is recorded");
+	const chosen = spawnSync(process.execPath, [runner, probe], { encoding: "utf8", timeout: 60_000, env: { ...env, AMPI_TEST_ENGINES: "chromium,webkit" } });
+	assert.match(chosen.stdout, /ENGINES=chromium,webkit/, chosen.stdout + chosen.stderr);
+	assert.doesNotMatch(chosen.stdout, /^engines: /m);
 });
 
 // 2026-12-09, Alpha run 48232075914: the macOS WebKit job ran 16 engine-less Chromium cases of thread-scroll-hold.test.ts

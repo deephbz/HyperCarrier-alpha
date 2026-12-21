@@ -6,8 +6,9 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { Hub } from "../src/hub/hub.ts";
 import { Browser } from "./helpers.ts";
-import { fixture, replaceFile } from "./pi-fixtures.ts";
+import { carrierConfig, carrierEnv, fixture, replaceFile } from "./pi-fixtures.ts";
 import { controlRequest } from "../src/arc/service/connection.ts";
+import { serviceClock } from "./arc-virtual-clock.ts";
 
 // Keep newly discovered synthetic Sessions inside the reader's 96-hour working set.
 export const T = Date.now() - 3_600_000;
@@ -30,8 +31,10 @@ export type Step = { answer?: unknown; raw?: string; error?: string; gate?: stri
 export type Call = { event: "start" | "end"; n: number; at: number; prompt?: string; system?: string; model?: string };
 export type ArcValue = { receipt?: any; stale: number; branchChanged: boolean; status: { state: string; nextAt?: string; progress?: string; error?: { code: string; message: string } } };
 
-export async function setup(t: TestContext, options: { entries?: Evidence[]; steps?: Step[]; arc?: unknown; omitSettings?: boolean; delayMs?: number } = {}) {
+export async function setup(t: TestContext, options: { entries?: Evidence[]; steps?: Step[]; arc?: unknown; omitSettings?: boolean; delayMs?: number; virtualTime?: boolean } = {}) {
 	const f = fixture();
+	// With virtualTime the Arc service polls and schedules only when the test advances its clock.
+	const clock = options.virtualTime ? serviceClock(f.dir) : undefined;
 	const gates: string[] = [];
 	// Construction settings and the synthetic Pi executable belong to the Host.
 	const settings = join(f.agentDir, "settings.json");
@@ -85,7 +88,7 @@ process.stdin.on("data",b=>{input+=b;let at;while((at=input.indexOf("\\n"))>=0){
 child.stdout.on("data",b=>{output+=b;let at;while((at=output.indexOf("\\n"))>=0){const line=output.slice(0,at);output=output.slice(at+1);try{if(JSON.parse(line).t==="arc.ack"&&fs.existsSync(${JSON.stringify(holdAcks)}))continue;}catch{}setTimeout(()=>process.stdout.write(line+"\\n"),${options.delayMs ?? 0});}});
 process.stdin.on("end",()=>child.stdin.end());process.on("SIGTERM",()=>{child.kill();process.exit(0);});child.on("exit",()=>process.exit(0));child.stdin.on("error",()=>{});
 `); chmodSync(shim, 0o755);
-	const config = { hosts: [{ id: "devbox", label: "devbox", kind: "pi-local" as const, ...(options.delayMs ? { remoteNode: shim } : {}), cacheDir: join(f.dir, "cache"), askCommand, agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 150, teams: false }, env: { HOME: f.dir, PI_BIN: modelFile, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") } }] };
+	const config = { hosts: [{ id: "devbox", label: "devbox", kind: "pi-local" as const, ...(options.delayMs ? { remoteNode: shim } : {}), cacheDir: join(f.dir, "cache"), askCommand, agentConfig: { ...carrierConfig, agentDir: f.agentDir, pollMs: 30, discoverMs: 150, teams: false }, env: { HOME: f.dir, PI_BIN: modelFile, ...carrierEnv(f.dir), ...clock?.env } }] };
  const hub = new Hub(config, { token: "d".repeat(64) });
 	const port = await hub.listen(0);
 	const browser = await Browser.open(port, undefined, `ampi_k_${port}=${"d".repeat(64)}`);
@@ -111,10 +114,42 @@ process.stdin.on("end",()=>child.stdin.end());process.on("SIGTERM",()=>{child.ki
 	function append(...rows: Evidence[]) {
 		for (const e of rows) { appendFileSync(f.sessionA, message(e, parent, count++)); parent = e.id; entries = [...entries, e]; }
 	}
-	return { f, hub, config, relayLog, holdAcks, browser, threads, sid, settings, setSettings, plan, calls, starts, value, build, append, askCommand, sessionText,
+	async function advance(ms: number) {
+		if (!clock) throw new Error("This Arc v2 fixture runs on real time");
+		return clock.advance(ms);
+	}
+	// The service's durable trigger schedule: Session -> seen trigger, pending Build and its due time.
+	const schedule = (): Record<string, { seen?: string; pending?: { trigger: string; at: number } }> => {
+		try { return JSON.parse(readFileSync(join(f.agentDir, "ampi-arc", "schedule.json"), "utf8")); } catch { return {}; }
+	};
+	// A barrier for a "nothing happened" check on the virtual clock, without advancing it.
+	// The service runs one scan at a time; a poll during a scan skips its own scan. A scan records each new trigger
+	// it observes in schedule.json before it dispatches due Builds. Each probe is a new one-message Session below the
+	// Arc floor, so it never builds. The first probe can land in a scan that was already running; the second probe is
+	// written after the first was recorded, so a later scan records it. When it is recorded, every scan that started
+	// before this call, including its dispatch step, has completed.
+	let probes = 0;
+	async function scanned(ms = 5000) {
+		const c = clock;
+		if (!c) throw new Error("This Arc v2 fixture runs on real time");
+		for (let n = 0; n < 2; n++) {
+			const id = `scan-probe-${++probes}`;
+			writeSession(id, [evidence(id)]);
+			// One poll at a time; a poll during a running scan starts none, so poll again until a scan records the probe.
+			let polling: Promise<unknown> | undefined, failure: unknown;
+			await waitFor(() => {
+				if (failure) throw failure;
+				if (Object.values(schedule()).some(s => s.seen === id)) return true;
+				polling ??= c.poll().catch(e => { failure = e; }).finally(() => { polling = undefined; });
+				return false;
+			}, `Arc service scan of ${id}`, ms);
+			await polling;
+		}
+	}
+	function writeSession(id: string, rows: Evidence[], headerId = id) { const file = join(f.agentDir, "sessions", "--work--", `${id}.jsonl`); mkdirSync(join(f.agentDir, "sessions", "--work--"), { recursive: true }); replaceFile(file, sessionText(headerId, rows)); return file; }
+	return { f, hub, config, advance, scanned, schedule, writeSession, relayLog, holdAcks, browser, threads, sid, settings, setSettings, plan, calls, starts, value, build, append, askCommand, sessionText,
 		gate(name: string) { const file = join(f.dir, name); gates.push(file); return file; },
 		release(file: string) { writeFileSync(file, "released"); },
-		writeSession(id: string, rows: Evidence[], headerId = id) { const file = join(f.agentDir, "sessions", "--work--", `${id}.jsonl`); mkdirSync(join(f.agentDir, "sessions", "--work--"), { recursive: true }); replaceFile(file, sessionText(headerId, rows)); return file; },
 	};
 }
 export function done(v: ArcValue) {

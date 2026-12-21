@@ -1,31 +1,31 @@
 {
   "schemaVersion": 1,
   "sourceRepository": "HyperCarrier",
-  "sourceCommit": "d37148e8d02e376cc31da9f8a7f3ed6c9d2911c7",
-  "sourceTree": "ce8aab903646eebdb15845bb1ecc769b0286a2b3",
+  "sourceCommit": "ed838be45a87298113f35db77ac240ce1cc593d6",
+  "sourceTree": "6933c3d272787ae17403a6f8523797c5c4e3200d",
   "sourceWorktreeDirty": false,
-  "exportContentSha256": "84f2b9c283fd1c804ed55dd7628c9829b707d7b029171ad7ede9a983c0c0d55a",
-  "exportManifestSha256": "ccdabaebba2b7fc122abcc82980edafb74a2b5faf9814c3a188c1bf4d4a21d71",
+  "exportContentSha256": "734d6927f6e9483b95cc2b2d26713b867f31e2c0b9e92db2db70e7d07638bf65",
+  "exportManifestSha256": "d23d6631c9eac14ed6bb87f281d8a63f1997444cdad5ac794406216674116b37",
   "dependencies": [],
   "submodules": [
     {
       "name": "packages/pi-team-bright",
       "path": "packages/pi-team-bright",
       "repository": "https://github.com/deephbz/pi-team-bright.git",
-      "commit": "16551cb52cd1cd4177cdf4f4bbe8999cdf213ab1",
-      "tree": "0e2fc375960fc72d3da7d0874d5f577d0ad31f1e",
+      "commit": "9b1d89f669d3899f56e3f7191fc5e0ff44fba305",
+      "tree": "8e51c17c41b27319d47a30c3033b9fc04628ffb9",
       "identity": {
         "kind": "npm-package",
         "name": "@hypercarrier/pi-team-bright",
-        "version": "0.25.1"
+        "version": "0.26.0"
       }
     },
     {
       "name": "packages/pi-openai-blackmagic-compact",
       "path": "packages/pi-openai-blackmagic-compact",
       "repository": "https://github.com/deephbz/pi-openai-blackmagic-compact.git",
-      "commit": "c113df09c416f207ffb9b206e6c9d3b8be767d05",
-      "tree": "b8acc0adecdbd58d6cadc3038d6cb0e80d7917aa",
+      "commit": "d25fce9fe0498d61d7dae06b3c6dcb444f97819f",
+      "tree": "cb52e7f829f60506dca17fdd71f8afd5a8c766d1",
       "identity": {
         "kind": "npm-package",
         "name": "@hypercarrier/pi-openai-blackmagic-compact",
@@ -60,8 +60,8 @@
       "name": "apps/trace-analytics",
       "path": "apps/trace-analytics",
       "repository": "https://github.com/deephbz/trace-analytics.git",
-      "commit": "c74caa96fd916b7f24f1adef59772ef046f3a9a9",
-      "tree": "7078bdc49756bc9a276cbb68523fc114ff5d06ea",
+      "commit": "0ef3b1b61018727b35f97e0e50365ba3a3bb15cb",
+      "tree": "73486be6fd22e5bb29eba9c8940c143d2a60ee7e",
       "identity": {
         "kind": "npm-package",
         "name": "trace-analytics",

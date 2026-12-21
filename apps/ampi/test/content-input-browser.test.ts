@@ -5,7 +5,6 @@ import { IMAGE_LIMITS } from "@hypercarrier/pi-hc-control/control";
 import type { WebSocketRoute } from "playwright";
 import { ENGINES, open } from "./resize-edges-fixture.ts";
 import { engineSkip } from "./engines.ts";
-// @ts-ignore: browser fixture adapter is plain ESM.
 import { routeFixture } from "../scripts/ux/fixtures.mjs";
 import { CONTENT_IMAGE_BASE64_EACH, CONTENT_IMAGE_COUNT, CONTENT_IMAGE_TOTAL_BASE64, CONTENT_LONG_DRAFT, CONTENT_OVERSIZE_IMAGE_BASE64 } from "../scripts/demo/data/content.ts";
 

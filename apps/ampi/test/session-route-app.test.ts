@@ -1,21 +1,15 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { after, test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
-import { chromium, webkit, type Browser, type Page } from "playwright";
-import { build } from "vite";
-// @ts-ignore: shared browser discovery is plain ESM.
-import { findChrome } from "../scripts/perf/browser.mjs";
-import { engineSkip } from "./engines.ts";
-import { catchAllRoute } from "./catch-all-route.ts";
+import { test, type TestContext } from "node:test";
+import type { Page, WebSocketRoute } from "playwright";
+import { app, componentPage } from "./component-page.ts";
+import { ENGINE_NAMES, engineSkip, type EngineName } from "./engines.ts";
 
 // One Session has one route, `#/h/<Host ID>/t/<thread>`. The real App, built in memory from web/src, runs against a hub
 // that is a script on the page's WebSocket. The hub lists its Hosts only after the App's first render, like a hub that
 // answers late. A Session view mounts only under a listed Pi Host, so no frame in any case names the bare Host ID. A
-// durable thread (an old link or pin) has no source on main: it stays unresolved and names the durable release.
+// durable thread (an old link or pin) has no source on main: it stays unresolved and says the durable line is frozen, naming its last release.
 
-const web = fileURLToPath(new URL("../web", import.meta.url));
 const ORIGIN = "http://localhost";
 const PI = { id: "devbox", link: "devbox#pi", label: "devbox", kind: "pi-local", status: "connected" };
 const THREAD = "pi:sess-a";
@@ -24,70 +18,55 @@ const DURABLE_THREAD = "c1";
 const view = { conversationId: THREAD, hiddenBefore: false, entries: [{ id: "e0", kind: "user", text: "Hello", images: 0 }], live: {}, inbox: {}, agent: { cwd: "/work" }, usage: { costUsd: 0 } };
 const thread = { id: THREAD, title: "One route", createdAt: 0, updatedAt: 0, kind: "thread", activity: "idle", queued: 0, costUsd: 0 };
 
-async function appFiles() {
-	const result = await build({ configFile: join(web, "vite.config.ts"), root: web, logLevel: "silent", build: { write: false, outDir: "dist" } });
-	const output = (Array.isArray(result) ? result[0]! : result) as { output: { fileName: string; type: string; code?: string; source?: string | Uint8Array }[] };
-	const type = (name: string) => (name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : name.endsWith(".html") ? "text/html" : "application/octet-stream");
-	return new Map(output.output.map((item) => [`/${item.fileName}`, { body: item.code ?? item.source!, type: type(item.fileName) }]));
-}
-
-let files: ReturnType<typeof appFiles> | undefined;
-const browsers: Partial<Record<string, Promise<Browser>>> = {};
-after(async () => { for (const b of Object.values(browsers)) await (await b)?.close(); });
+const APP = app();
 
 type Host = typeof PI & Record<string, unknown>;
-type Frame = { t: string; host?: string; op?: string; topic?: { kind?: string } };
+type Frame = { t: string; id?: number; host?: string; op?: string; args?: { threadId?: string; pinned?: boolean; host?: string }; topic?: { kind?: string } };
 type Hub = { page: Page; frames: Frame[]; list(hosts: Host[]): void };
 type HostsExtra = { skipped?: { id: string; label: string; kind: string }[]; pins?: { host: string; threadId: string; title: string }[] };
 /**
  * `hosts`: the first Host list, 300 ms after the socket opens, or none. `extra`: the hosts frame's skipped rows and the
  * hub's pins. `refuse`: the hub closes every socket.
  */
-async function open(t: TestContext, engine: "chromium" | "webkit", opts: { storage?: Record<string, string>; hosts?: Host[] | null; extra?: HostsExtra; refuse?: true } = {}): Promise<Hub> {
-	const served = await (files ??= appFiles());
-	const browser = await (browsers[engine] ??= engine === "webkit" ? webkit.launch({ headless: true }) : chromium.launch({ headless: true, executablePath: findChrome() }));
-	const context = await browser.newContext({ viewport: { width: 1400, height: 800 } });
-	t.after(() => context.close());
-	await context.addInitScript((storage) => { if (!sessionStorage.getItem("seeded")) { for (const [k, v] of Object.entries(storage)) localStorage.setItem(k, v); sessionStorage.setItem("seeded", "1"); } }, opts.storage ?? {});
-	const page = await context.newPage();
-	page.setDefaultTimeout(10_000);
-	const errors: string[] = [];
-	page.on("pageerror", (e) => errors.push(e.message));
+async function open(t: TestContext, engine: EngineName, opts: { storage?: Record<string, string>; hosts?: Host[] | null; extra?: HostsExtra; refuse?: true } = {}): Promise<Hub> {
 	const frames: Frame[] = [];
 	t.after(() => {
 		assert.deepEqual(errors, [], "no page error");
 		assert.deepEqual(frames.filter((f) => f.host === PI.id), [], "no frame names the bare Host ID");
 	});
-	await catchAllRoute(page, ORIGIN, (route) => {
-		const url = new URL(route.request().url());
-		const file = served.get(url.pathname === "/" ? "/index.html" : url.pathname);
-		return file ? route.fulfill({ status: 200, body: typeof file.body === "string" ? file.body : Buffer.from(file.body), contentType: file.type }) : route.abort();
-	});
 	const sends: ((frame: unknown) => void)[] = [];
-	await page.routeWebSocket("**/ws", (client) => {
+	// The hub's pin list, changed by pins.set as src/hub/hub.ts does: every window gets the new list, then the caller its reply.
+	let pins = opts.extra?.pins ?? [];
+	const hub = (client: WebSocketRoute) => {
 		if (opts.refuse) return client.close();
 		const send = (frame: unknown) => client.send(JSON.stringify(frame));
 		sends.push(send);
 		const hosts = opts.hosts === undefined ? [PI] : opts.hosts;
 		if (hosts) setTimeout(() => {
 			send({ t: "hosts", hosts, ...(opts.extra?.skipped ? { skipped: opts.extra.skipped } : {}) });
-			if (opts.extra?.pins) send({ t: "pins", pins: opts.extra.pins });
+			if (opts.extra?.pins) send({ t: "pins", pins });
 		}, 300);
 		client.onMessage((message) => {
 			const frame = JSON.parse(String(message));
 			frames.push(frame);
-			if (frame.t === "sub") send({ t: "snap", sid: frame.sid, value: frame.topic?.kind === "thread" ? view : frame.topic?.kind === "threads" ? { backend: "pi", threads: { [THREAD]: thread } } : {} });
+			if (frame.t === "hub" && frame.op === "pins.set" && frame.args?.pinned === false) {
+				pins = pins.filter((pin) => pin.threadId !== frame.args!.threadId);
+				for (const each of sends) each({ t: "pins", pins });
+				send({ t: "res", id: frame.id, ok: true, value: {} });
+			} else if (frame.t === "sub") send({ t: "snap", sid: frame.sid, value: frame.topic?.kind === "thread" ? view : frame.topic?.kind === "threads" ? { backend: "pi", threads: { [THREAD]: thread } } : {} });
 			else if (frame.t === "req" || frame.t === "hub") send({ t: "res", id: frame.id, ok: false, error: { code: "unsupported", message: "not in this test" } });
 		});
-	});
+	};
+	const { page, errors } = await componentPage(t, { engine, serve: APP, timeout: 10_000, navigation: 10_000, origin: ORIGIN, path: null, context: { viewport: { width: 1400, height: 800 } }, hub,
+		init: (page) => page.addInitScript((storage) => { if (!sessionStorage.getItem("seeded")) { for (const [k, v] of Object.entries(storage)) localStorage.setItem(k, v); sessionStorage.setItem("seeded", "1"); } }, opts.storage ?? {}) });
 	return { page, frames, list: (hosts) => { for (const send of sends) send({ t: "hosts", hosts }); } };
 }
 
 const composer = (page: Page) => page.getByRole("textbox", { name: "Message the agent" });
 const unresolved = (page: Page) => page.locator("[data-session-unresolved]");
 
-for (const engine of ["chromium", "webkit"] as const) {
-	test(`session route app (${engine}): a durable thread route and a durable link-key cite stay unresolved, name the durable release, and subscribe nothing`, { skip: engineSkip(engine) }, async (t) => {
+for (const engine of ENGINE_NAMES) {
+	test(`session route app (${engine}): a durable thread route and a durable link-key cite stay unresolved, say the durable line is frozen and name its last release, and subscribe nothing`, { skip: engineSkip(engine) }, async (t) => {
 		const { page, frames } = await open(t, engine);
 		await page.goto(`${ORIGIN}/#/v/overview`);
 		await page.waitForTimeout(500);
@@ -114,13 +93,77 @@ for (const engine of ["chromium", "webkit"] as const) {
 		await page.locator(`.side-section[data-host="${PI.id}"]`).waitFor();
 		const hint = page.locator("[data-skipped-hosts]");
 		await hint.waitFor();
-		assert.equal(await page.getByText("release/durable", { exact: false }).count(), 1, "the window names the durable release once");
+		assert.equal(await page.getByText("release/durable", { exact: false }).count(), 1, "the window names the last durable release once");
 		assert.equal(await hint.getAttribute("data-skipped-hosts"), "mac far");
 		assert.match(await hint.textContent() ?? "", /Not shown: mac, far\./);
 		const pin = page.locator(`.pin-row[data-pin="${DURABLE_THREAD}"]`);
 		await pin.and(page.locator(".gone")).waitFor();
 		assert.equal(await pin.locator("a[href]").count(), 0, "the durable pin opens nothing");
 		assert.ok(frames.every((f) => f.host === undefined || f.host === PI.link), `every frame names the Pi Host: ${JSON.stringify(frames.map((f) => f.host))}`);
+	});
+
+	test(`session route app (${engine}): an unresolved pinned Session offers Find with its title and Unpin, in its view and its sidebar row; Find opens the Sessions scope`, { skip: engineSkip(engine) }, async (t) => {
+		const pin = { host: "mac#durable", threadId: DURABLE_THREAD, title: "Old durable work" };
+		const { page, frames } = await open(t, engine, { extra: { pins: [pin] } });
+		await page.goto(`${ORIGIN}/#/h/mac%23durable/t/${DURABLE_THREAD}`);
+		const view = unresolved(page).filter({ hasText: "This thread belongs to the durable node." });
+		await view.waitFor();
+		const search = page.getByRole("textbox", { name: "Find a Session" });
+		const scope = page.getByRole("group", { name: "Search scope" }).locator('[aria-pressed="true"]');
+		// The palette's last scope was Prose: a Find still searches Session names.
+		await page.keyboard.press("ControlOrMeta+k");
+		await search.waitFor();
+		await search.press("Tab");
+		assert.equal(await scope.textContent(), "Prose");
+		await page.keyboard.press("Escape");
+		await search.waitFor({ state: "detached" });
+		await view.getByRole("button", { name: "Find “Old durable work”" }).click();
+		await search.waitFor();
+		assert.equal(await search.inputValue(), "Old durable work", "Find searches the pin's saved title");
+		assert.equal(await scope.textContent(), "Sessions", "Find opens the Sessions scope");
+		await page.keyboard.press("Escape");
+		await search.waitFor({ state: "detached" });
+		const row = page.locator(`.pin-row[data-pin="${DURABLE_THREAD}"]`);
+		await row.and(page.locator(".gone")).waitFor();
+		// A gone row links nowhere, so its Find and × show without hover or focus, and the row's keys reach Find.
+		await page.mouse.move(1000, 700);
+		const find = row.getByRole("button", { name: "Find Old durable work" });
+		assert.ok(await find.isVisible(), "the gone row's Find shows without hover");
+		assert.ok(await row.getByRole("button", { name: "Unpin Old durable work" }).isVisible(), "the gone row's × shows without hover");
+		await page.locator('[data-nav-page="overview"]').focus();
+		const onRow = () => row.locator("a.title").evaluate((a) => document.activeElement === a);
+		for (let step = 0; step < 10 && !(await onRow()); step++) await page.keyboard.press("j");
+		assert.ok(await onRow(), "j reaches the gone row from the Overview row");
+		await page.keyboard.press("Enter");
+		await search.waitFor();
+		assert.equal(await search.inputValue(), "Old durable work", "the gone row's Find searches the same title");
+		assert.equal(await scope.textContent(), "Sessions");
+		await page.keyboard.press("Escape");
+		await search.waitFor({ state: "detached" });
+		await view.getByRole("button", { name: "Unpin" }).click();
+		await row.waitFor({ state: "detached" });
+		assert.deepEqual(frames.filter((f) => f.op === "pins.set").map((f) => f.args), [{ host: pin.host, threadId: DURABLE_THREAD, pinned: false }], "Unpin sends one pins.set for this pin");
+		await view.getByRole("button", { name: "Unpin" }).waitFor({ state: "detached" });
+		// After Unpin the view still finds the Session, by its ID.
+		await view.getByRole("button", { name: `Find “${DURABLE_THREAD}”` }).click();
+		await search.waitFor();
+		assert.equal(await search.inputValue(), DURABLE_THREAD, "after Unpin, Find searches the thread ID");
+	});
+
+	test(`session route app (${engine}): a gone pin without a title finds by its ID, in its sidebar row and its view`, { skip: engineSkip(engine) }, async (t) => {
+		const { page } = await open(t, engine, { extra: { pins: [{ host: "mac#durable", threadId: DURABLE_THREAD, title: "" }] } });
+		await page.goto(`${ORIGIN}/#/h/mac%23durable/t/${DURABLE_THREAD}`);
+		const search = page.getByRole("textbox", { name: "Find a Session" });
+		const row = page.locator(`.pin-row[data-pin="${DURABLE_THREAD}"]`);
+		await row.and(page.locator(".gone")).waitFor();
+		await row.getByRole("button", { name: `Find ${DURABLE_THREAD}` }).click();
+		await search.waitFor();
+		assert.equal(await search.inputValue(), DURABLE_THREAD, "the row's Find searches the pin's ID");
+		await page.keyboard.press("Escape");
+		await search.waitFor({ state: "detached" });
+		await unresolved(page).getByRole("button", { name: `Find “${DURABLE_THREAD}”` }).click();
+		await search.waitFor();
+		assert.equal(await search.inputValue(), DURABLE_THREAD, "the view's Find searches the pin's ID");
 	});
 
 	test(`session route app (${engine}): when the hub drops the Session's Host, its views unmount and say why`, { skip: engineSkip(engine) }, async (t) => {

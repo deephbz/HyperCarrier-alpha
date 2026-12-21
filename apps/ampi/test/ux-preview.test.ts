@@ -8,19 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, mock, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
-// @ts-ignore: plain ESM
 import { findChrome } from "../scripts/perf/browser.mjs";
-// @ts-ignore: plain ESM
 import { cropBox, parseArgs, resolveSide, selectScenes, shotsOf, verdict } from "../scripts/ux/preview-core.mjs";
-// @ts-ignore: plain ESM
 import { renderGallery } from "../scripts/ux/gallery.mjs";
-// @ts-ignore: plain ESM
 import { diffPngs } from "../scripts/ux/pixels.mjs";
-// @ts-ignore: plain ESM
 import { recipes } from "../scripts/ux/recipes.mjs";
-// @ts-ignore: plain ESM
 import { setup, STEPS } from "../scripts/ux/setup.mjs";
-// @ts-ignore: plain ESM
 import { pinHubClock, routeFixture } from "../scripts/ux/fixtures.mjs";
 import { DEMO_EXTENSIONS } from "../scripts/demo/index.ts";
 import { writeDemoSessions } from "../scripts/demo/sessions.ts";
@@ -49,7 +42,7 @@ test("the demo seed dates every file from its seed clock: one `now` writes the s
 test("every recipe names a setup step that exists; an unknown step fails the scene", async () => {
 	const unknown = recipes.filter((r: { setup?: string }) => r.setup && !(r.setup in STEPS)).map((r: { id: string }) => r.id);
 	assert.deepEqual(unknown, []);
-	await assert.rejects(setup({ locator: () => ({ count: async () => 0 }) }, { id: "X.a", setup: "retired-control" }), /X\.a: unknown setup step 'retired-control'/);
+	await assert.rejects(setup({ locator: () => ({ count: async () => 0 }) } as unknown as Page, { id: "X.a", title: "", family: "", route: "", setup: "retired-control" }), /X\.a: unknown setup step 'retired-control'/);
 });
 
 test("verdict: a failed scene setup fails any run; a changed shot fails an A/A run only", () => {
@@ -74,7 +67,7 @@ test("a scene shows hub-clock values at the page clock: frames from two hub runs
 	});
 	const pinned = (at: number) => Object.fromEntries(Object.entries(frames(at)).map(([kind, value]) => [kind, pinHubClock(kind, value, clock)]));
 	assert.deepEqual(pinned(clock + 7_000), pinned(clock + 3_600_000));
-	assert.equal(pinned(clock + 7_000).threads.threads["pi:a"].updatedAt, 1, "seeded Session data keeps its value");
+	assert.equal((pinned(clock + 7_000).threads as ReturnType<typeof frames>["threads"]).threads["pi:a"].updatedAt, 1, "seeded Session data keeps its value");
 });
 
 test("routeFixture owns the fixture clock: a given clock fixes the page clock and pins the hub; none leaves both on the wall clock", async () => {
@@ -88,7 +81,7 @@ test("routeFixture owns the fixture clock: a given clock fixes the page clock an
 				onMessage: () => {}, send: (raw: string) => shown.push(JSON.parse(raw)),
 			}),
 		};
-		await routeFixture(page, {}, { requests: [] }, clock === undefined ? {} : { clock });
+		await routeFixture(page as unknown as Page, {}, { requests: [] }, clock === undefined ? {} : { clock });
 		hub(JSON.stringify({ t: "hosts", hosts: [{ id: "devbox", status: "connected", since: 5, retryAt: 7 }] }));
 		const { since, retryAt } = shown[0]!.hosts[0]!;
 		return { fixed, host: { since, retryAt } };
@@ -148,9 +141,9 @@ test("selectScenes: scenes are recipes; no --only runs every recipe; the proof s
 	const [chip, sidebar] = selectScenes(recipes, ["S03.x", "S12.a"]);
 	assert.equal(chip.target, ".new-below button");
 	assert.equal(chip.live, true);
-	assert.equal(chip.serves.date, "2026-10-30");
-	assert.match(chip.serves.words, /X new messages, Y tool use/);
-	assert.match(sidebar.serves.words, /green dot/);
+	assert.equal(chip!.serves!.date, "2026-10-30");
+	assert.match(chip!.serves!.words, /X new messages, Y tool use/);
+	assert.match(sidebar!.serves!.words, /green dot/);
 	// Every recipe id stays unique: the preview adds no second inventory.
 	assert.equal(new Set(recipes.map((r: { id: string }) => r.id)).size, recipes.length);
 });
@@ -168,9 +161,9 @@ test("scene places: a reader's place is a seeded entry ID behind the route's ?e=
 		assert.deepEqual(placed.map((r: { id: string }) => r.id), ["S03.w", "S03.x", "S13.a", "S13.b", "S13.c", "S13.d"]);
 		for (const r of placed) {
 			// The long-turn variant copies a seeded tool call 300 times as `<id>-0` … `<id>-299`.
-			const copy = r.variant === "long-turn" ? /^(.+)-(\d+)$/.exec(r.read) : null;
+			const copy = r.variant === "long-turn" ? /^(.+)-(\d+)$/.exec(r.read!) : null;
 			if (copy) assert.ok(Number(copy[2]) < 300, `${r.id} reads copy ${copy[2]}, past the last of 300`);
-			assert.ok(seeded.includes(copy ? copy[1] : r.read), `${r.id} reads ${r.read}, which the demo seed does not write`);
+			assert.ok(seeded.includes(copy ? copy[1]! : r.read!), `${r.id} reads ${r.read}, which the demo seed does not write`);
 			assert.equal(new URLSearchParams(r.route.split("?")[1]).get("e"), r.read, `${r.id}'s route links its read entry`);
 		}
 	} finally {

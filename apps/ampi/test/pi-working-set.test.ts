@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,9 @@ import { DatabaseSync } from "node:sqlite";
 import { WorkingSet } from "../src/pi/working-set.ts";
 import type { FindAsk } from "../src/shared/search.ts";
 import { openWorkingSet, readWorkingSet } from "../src/pi/working-set-db.ts";
-import { type Source, TOOL_ARGS_CHARS } from "../src/pi/working-set-types.ts";
+import { indexFile, type Source, TOOL_ARGS_CHARS } from "../src/pi/working-set-types.ts";
+import { INDEXING } from "../src/shared/protocol.ts";
+import { openPiSessionRange } from "../../trace-analytics/src/sources/transcript-range.mjs";
 import { selectRarebits, measureRarebits } from "@hypercarrier/rarebit/core";
 const line = (o: unknown) => JSON.stringify(o) + "\n";
 const msg = (id: string, parentId: string | null, text: string, role = "user") => ({ type: "message", id, parentId, timestamp: new Date(1_770_000_000_000 + Number(id.replace(/\D/g, "")) * 1000).toISOString(), message: { role, content: [{ type: "text", text }], ...(role === "assistant" ? { stopReason: "stop", usage: { input: 20, output: 10, cost: { total: 0.1 } } } : {}) } });
@@ -100,6 +102,151 @@ test("working set: the derive Worker completes an old cache's prose_path backfil
  assert.equal(count("SELECT count(*) AS n FROM prose_path_backfill"), 0);
  assert.equal(count("SELECT count(*) AS n FROM prose_path"), 5001);
  assert.equal(store.search("freshneedle").hits.length, 1);
+});
+
+const chain = (from: number, to: number, text = "prose") => Array.from({ length: to - from }, (_, i) => msg(`e${from + i}`, from + i ? `e${from + i - 1}` : null, `${text} ${from + i}`, (from + i) % 2 ? "assistant" : "user"));
+/** What a reader sees of one Session: version, page order and text, and fleet search hits for `needles`. */
+function view(store: WorkingSet, source: Source, version: string, needles: string[]) {
+ return { version, page: store.page(source.path, { version }).entries.map((e) => [e.id, JSON.stringify(e)]), hits: needles.map((n) => store.search(n).hits.length) };
+}
+/** The same view from a clean derive of the same copy in a fresh cache. */
+async function cleanView(t: { after(fn: () => void): void }, source: Source, needles: string[]) {
+ const { source: fresh, store } = setup(t, []);
+ copyFileSync(source.file, fresh.file);
+ const data = (await store.refresh({ ...fresh, path: source.path }))!;
+ return view(store, { ...fresh, path: source.path }, data.version, needles);
+}
+
+test("working set: a crash after the index committed a same-ID replacement but before the derive committed recovers the new text (F1)", async (t) => {
+ const { source, store } = setup(t, [msg("e0", null, "keepneedle"), msg("e1", "e0", "oldneedle")]);
+ await store.refresh(source);
+ appendFileSync(source.file, line(msg("e1", "e0", "newneedle")));
+ // Only the index commits; the derive that would have seen its reset never runs.
+ const reader = openPiSessionRange(source.file, { host: source.host, indexPath: indexFile(source) });
+ try { assert.equal((await reader.refresh()).reset, true); } finally { reader.close(); }
+ const after = (await store.refresh(source))!;
+ const needles = ["keepneedle", "oldneedle", "newneedle"];
+ assert.deepEqual(view(store, source, after.version, needles), await cleanView(t, source, needles));
+ assert.deepEqual(view(store, source, after.version, needles).hits, [1, 0, 1]);
+});
+
+test("working set: a truncate and regrow of the same bytes, then an append, pages in source order (F2)", async (t) => {
+ // The first rows come from a cold build and an incremental append, so a replay that renumbered them would show.
+ const { source, store } = setup(t, chain(0, 2));
+ await store.refresh(source);
+ appendFileSync(source.file, chain(2, 4).map(line).join(""));
+ const before = (await store.refresh(source))!;
+ const bytes = readFileSync(source.file);
+ truncateSync(source.file, 0); writeFileSync(source.file, bytes);
+ const later = new Date(statSync(source.file).mtimeMs + 5000);
+ utimesSync(source.file, later, later);
+ assert.equal((await store.refresh(source))!.version, before.version, "the same bytes are the same version");
+ appendFileSync(source.file, chain(4, 8).map(line).join(""));
+ const after = (await store.refresh(source))!;
+ assert.deepEqual(store.page(source.path, { version: after.version }).entries.map((e) => e.id), chain(0, 8).map((r) => r.id));
+ assert.deepEqual(view(store, source, after.version, ["prose"]), await cleanView(t, source, ["prose"]));
+});
+
+test("working set: appends after a same-size replay of the index sort after the stored entries (working-set.model.test.ts, observed in 2 of 48 runs)", async (t) => {
+ // A newer mtime at the same size (an append whose bytes are not visible yet, or a touch) makes the index replay; the
+ // content and so the version stay the same. The next append derives incrementally and must still page in source order.
+ const { source, store } = setup(t, []);
+ await store.refresh(source);
+ appendFileSync(source.file, chain(0, 4).map(line).join(""));
+ const before = (await store.refresh(source))!;
+ const later = new Date(statSync(source.file).mtimeMs + 5000);
+ utimesSync(source.file, later, later);
+ assert.equal((await store.refresh(source))!.version, before.version, "a touch changes no content");
+ appendFileSync(source.file, chain(4, 8).map(line).join(""));
+ const after = (await store.refresh(source))!;
+ assert.equal(after.count, 8);
+ assert.deepEqual(store.page(source.path, { version: after.version }).entries.map((e) => e.id), chain(0, 8).map((r) => r.id), "the page is in source order");
+});
+
+test("working set: a fork whose reset the derive never saw rebuilds the Session instead of failing every later derive", async (t) => {
+ // The index commits the fork, then the derive that would see its reset never runs. The stored tip is off the new
+ // branch; every later derive once threw "Entry is not on the active branch" and the Session stopped updating.
+ const { source, store } = setup(t, [msg("e0", null, "a"), msg("e1", "e0", "b"), msg("e2", "e1", "c")]);
+ await store.refresh(source);
+ appendFileSync(source.file, line(msg("e3", "e0", "fork")));
+ const reader = openPiSessionRange(source.file, { host: source.host, indexPath: indexFile(source) });
+ try { assert.equal((await reader.refresh()).reset, true); } finally { reader.close(); }
+ const forked = (await store.refresh(source))!;
+ assert.deepEqual(store.page(source.path, { version: forked.version }).entries.map((e) => e.id), ["e0", "e3"]);
+});
+
+for (const [saved, writer] of [["11:2", "the build before derivation 12"], ["12:2", "derivation 12 with the old reader 2 (a mixed checkout)"]]) test(`working set: a head saved by ${writer} (${saved}:...) is not served or searched until it re-derives`, async (t) => {
+ // Both writers numbered a replayed index from its tip; the observed head paged e0 e1 e4 e2 e5 e3 e6 e7.
+ const { source, store, own } = setup(t, chain(0, 8, "upgradeneedle"));
+ const data = (await store.refresh(source))!;
+ await store.close();
+ const db = new DatabaseSync(join(source.cacheDir, "working-set.sqlite"));
+ db.prepare("UPDATE sessions SET data=json_set(data, '$.version', ?)").run(`${saved}:${data.version.split(":").slice(2).join(":")}`);
+ const order = [0, 1, 4, 2, 5, 3, 6, 7], move = db.prepare("UPDATE entries SET position=? WHERE id=?");
+ order.forEach((n, position) => move.run(position, `e${n}`));
+ db.close();
+ const next = own(new WorkingSet(source.host, source.cacheDir));
+ assert.equal(next.load(source.path), undefined, "the Upgrade view lists the Session by identity only");
+ assert.equal(next.search("upgradeneedle").hits.length, 0, "fleet search excludes the old head");
+ assert.throws(() => next.entry(source, "e0"), { code: INDEXING });
+ const derived = (await next.refresh(source))!;
+ assert.equal(derived.version, data.version);
+ assert.deepEqual(view(next, source, derived.version, ["upgradeneedle"]), await cleanView(t, source, ["upgradeneedle"]));
+});
+
+test("working set: a derive through a reader of another version refuses to save a head and names trace-analytics", async (t) => {
+ // A checkout whose trace-analytics is not the pinned commit loads another reader. Its positions and versions mean
+ // something else, so the derive must not save a head that the pinned build would then serve.
+ const { source, store } = setup(t, [msg("e0", null, "a")]);
+ const head = (await store.refresh(source))!;
+ await store.close();
+ appendFileSync(source.file, line(msg("e1", "e0", "b")));
+ const real = new URL("../../trace-analytics/src/sources/transcript-range.mjs", import.meta.url).href;
+ const other = join(source.cacheDir, "..", "reader-2.mjs");
+ // The pinned reader under the old version label, as reader 2 would report it.
+ writeFileSync(other, `import { openPiSessionRange as open } from ${JSON.stringify(real + "?pinned")};
+  const old = (v) => v && v.replace(/^\\d+:/, "2:");
+  export function openPiSessionRange(...args) { const r = open(...args); return new Proxy(r, { get(t, k) {
+   if (k === "info") return () => ({ ...t.info(), version: old(t.info().version) });
+   if (k === "refresh") return async (...a) => { const c = await t.refresh(...a); return { ...c, version: old(c.version) }; };
+   return typeof t[k] === "function" ? t[k].bind(t) : t[k]; } }); }`);
+ const child = spawn(process.execPath, ["--input-type=module", "-e", `import { registerHooks } from "node:module";
+  registerHooks({ resolve(specifier, context, next) { const r = next(specifier, context);
+   return r.url === ${JSON.stringify(real)} ? { ...r, url: ${JSON.stringify(new URL(`file://${other}`).href)} } : r; } });
+  const { materialize } = await import(${JSON.stringify(new URL("../src/pi/derive-worker.ts", import.meta.url).href)});
+  try { await materialize(${JSON.stringify(source)}); process.stdout.write("saved"); } catch (error) { process.stdout.write(String(error.message)); }`], { stdio: ["ignore", "pipe", "inherit"] });
+ const exited = once(child, "exit");
+ let out = ""; child.stdout!.on("data", (b) => (out += b));
+ await exited;
+ assert.match(out, /reader is version 2.*needs version 3.*trace-analytics/);
+ const db = new DatabaseSync(join(source.cacheDir, "working-set.sqlite"));
+ try { assert.equal(JSON.parse((db.prepare("SELECT data FROM sessions").get() as { data: string }).data).version, head.version, "the old head stays"); } finally { db.close(); }
+});
+
+test("working set: entry() refuses as indexing, without waiting or creating a file, while the index is locked or missing", async (t) => {
+ const { source, store } = setup(t, [msg("e0", null, "a")]);
+ await store.refresh(source);
+ const other = new DatabaseSync(indexFile(source));
+ other.exec("BEGIN EXCLUSIVE");
+ try { assert.throws(() => store.entry(source, "e0"), { code: INDEXING, message: "The Session index is busy; try again." }); } finally { other.exec("COMMIT"); other.close(); }
+ assert.equal(JSON.parse(store.entry(source, "e0").text).id, "e0");
+ rmSync(indexFile(source));
+ assert.throws(() => store.entry(source, "e0"), { code: INDEXING, message: "The Session index is missing; retry after indexing completes" });
+ assert.equal(existsSync(indexFile(source)), false, "a main-thread read never creates the index");
+});
+
+test("working set: the derive Worker waits out another process reading the Session index instead of failing", async (t) => {
+ const { source, store } = setup(t, [msg("e0", null, "a")]);
+ await store.refresh(source);
+ const child = spawn(process.execPath, ["--input-type=module", "-e", `import { DatabaseSync } from "node:sqlite";
+  const d = new DatabaseSync(${JSON.stringify(indexFile(source))}); d.exec("BEGIN"); d.prepare("SELECT COUNT(*) FROM nodes").get();
+  process.stdout.write("held\\n"); setTimeout(() => { d.exec("COMMIT"); d.close(); }, 300);`], { stdio: ["ignore", "pipe", "inherit"] });
+ const exited = once(child, "exit");
+ await once(child.stdout!, "data");
+ appendFileSync(source.file, line(msg("e1", "e0", "b")));
+ const after = (await store.refresh(source))!;
+ await exited;
+ assert.deepEqual(store.page(source.path, { version: after.version }).entries.map((e) => e.id), ["e0", "e1"]);
 });
 
 test("working set: fork/reset invalidates old pages, prose hits and body references even at equal source length", async (t) => {

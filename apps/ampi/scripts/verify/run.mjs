@@ -125,7 +125,7 @@ try {
   mark('browser');
   let gate = Promise.resolve();
   const exclusive = fn => { const run = gate.then(fn); gate = run.catch(() => {}); return run; };
-  const sides = () => ({ herdr: lines(join(state.demo, 'calls.jsonl')), ask: lines(join(state.demo, 'ask-calls.jsonl')) });
+  const sides = () => ({ carrier: lines(join(state.demo, 'calls.jsonl')), ask: lines(join(state.demo, 'ask-calls.jsonl')) });
   // At most `concurrency` journeys run at once, in their listed order; each takes the next when it ends.
   const queue = [...selected];
   const runJourney = async journey => {
@@ -195,7 +195,7 @@ try {
             holding = alone;
             try { entry.state = await fn(); } finally { holding = false; }
             const after = sides();
-            entry.sideEffects = { herdrCalls: after.herdr - before.herdr, herdrTotal: after.herdr, askCalls: after.ask - before.ask, askTotal: after.ask };
+            entry.sideEffects = { carrierCalls: after.carrier - before.carrier, carrierTotal: after.carrier, askCalls: after.ask - before.ask, askTotal: after.ask };
             // Its model calls would land in this step's delta, and no assertion could say whose they are.
             if (alone && !startsBuild && await buildsStarted(state) > built) throw new Error('a Build started during this step (unattributable)');
             expectSide?.(entry.sideEffects);

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ThreadOutline } from "../src/shared/protocol.ts";
-import { applyOutline, outlineArgs, replyBase, replyBytes, type OutlineReply } from "./outline-delta.ts";
+import { applyOutline } from "../src/shared/outline-delta.ts";
+import { outlineArgs, replyBase, replyBytes, type OutlineReply } from "./outline-delta.ts";
 import { assistant, line, iso, setup, toolResult, user } from "./pi-host-fixtures.ts";
 
 // Defect: a page refetched the whole outline (every prompt, up to 2000) on each new entry, though most entries are not
@@ -55,7 +56,7 @@ async function heldSession(t: Parameters<typeof setup>[0]) {
 /** The page applies a reply as the new outline client would: a base mismatch asks again with nothing held. */
 async function applied(s: Awaited<ReturnType<typeof heldSession>>, held: ThreadOutline, reply: OutlineReply) {
 	const next = applyOutline(held, reply);
-	return next === "refetch" ? applyOutline(undefined, await s.outline()) as ThreadOutline : next;
+	return next === "again" ? applyOutline(undefined, await s.outline()) as ThreadOutline : next;
 }
 
 test("outline delta: a page holding the outline pays at most a fixed byte bound per reply while non-prompt entries arrive", async (t) => {

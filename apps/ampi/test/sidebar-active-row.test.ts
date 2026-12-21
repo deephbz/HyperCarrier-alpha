@@ -56,7 +56,7 @@ for (const [engine, type, path] of ENGINES) {
 		await assertThreeViewportsBelow(targetRow);
 		const target = await targetRow.locator("a.title").getAttribute("href");
 		assert.ok(target);
-		// A cold page starts with Not in a pane folded. A saved Host fold must also yield to explicit navigation.
+		// A cold page starts with Not in a block folded. A saved Host fold must also yield to explicit navigation.
 		const host = page.getByRole("button", { name: "devbox connected", exact: true });
 		await host.click();
 		assert.equal(await host.getAttribute("aria-expanded"), "false", "the saved Host fold hides the target before navigation");

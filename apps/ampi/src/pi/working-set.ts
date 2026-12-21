@@ -8,13 +8,13 @@ import { join } from "node:path";
 import { getCompileCacheDir } from "node:module";
 import { Worker } from "node:worker_threads";
 import type { StatementSync } from "node:sqlite";
-// @ts-ignore: shared reader is plain ESM.
 import { openPiSessionRange } from "../../../trace-analytics/src/sources/transcript-range.mjs";
 import { readWorkingSet } from "./working-set-db.ts";
 import { counter, tracing } from "../trace.ts";
 import { trackDerive } from "./derive-queue.ts";
-import { derivedVersion, sameIndex, WINDOW_BYTES, WINDOW_ENTRIES, ENTRY_PAGE_BYTES, type Source, type Derived, type WorkerJob } from "./working-set-types.ts";
-import { INDEXING, NOT_FOUND, STALE_VERSION, type OutlineKnown, type PiEntry, type ThreadOutline, type ThreadOutlineReply } from "../shared/protocol.ts";
+import { derivedVersion, indexFile, sameIndex, WINDOW_BYTES, WINDOW_ENTRIES, ENTRY_PAGE_BYTES, type Source, type Derived, type WorkerJob } from "./working-set-types.ts";
+import { INDEXING, NOT_FOUND, STALE_VERSION, type PiEntry, type ThreadOutline, type ThreadOutlineReply } from "../shared/protocol.ts";
+import { OUTLINE_WINDOW, outlineSince } from "../shared/outline-delta.ts";
 import { projectEntry, wireEntry } from "./projection.ts";
 import type { RarebitItem, RarebitValue } from "./views/rarebit.ts";
 
@@ -26,24 +26,6 @@ const opened = new Map<string, number>();
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
 /** No head of this build's derivation yet (load); the read can succeed after the derive commits. */
 const notIndexed = () => refusal(INDEXING, "This Session is not indexed yet");
-/**
- * The outline a page needs, given what it holds. When `known` comes from the same derivation and the current outline
- * (its newest 2000 prompts) still holds the page's last prompt at the same ordinal, the reply carries only the prompts
- * after it, with `base` = the held version: an entry ID fixes its ancestry, so the prompts before it are the page's.
- * A compaction moves no ordinal, so it is a delta without prompts. Anything else gets the full outline without `base`:
- * a branch change or reindex that drops or moves that prompt, another derivation, or no or malformed `known`.
- */
-export function outlineSince(outline: ThreadOutline, known: unknown): ThreadOutlineReply {
- const k = known as Partial<OutlineKnown> | undefined;
- if (typeof k?.version !== "string" || typeof k.lastId !== "string" || !Number.isInteger(k.lastOrdinal) || !sameIndex(k.version)) return outline;
- const { users } = outline;
- for (let i = users.length - 1; i >= 0; i--) {
-  const user = users[i]!;
-  if (user.ordinal < k.lastOrdinal!) break;
-  if (user.id === k.lastId && user.ordinal === k.lastOrdinal) return { ...outline, users: users.slice(i + 1), base: k.version };
- }
- return outline;
-}
 const jobDir = (job: WorkerJob | { op: "close"; cacheDir: string }) => "cacheDir" in job ? job.cacheDir : job.source.cacheDir;
 function ensureWorker() {
  if (worker) return;
@@ -227,7 +209,7 @@ export class WorkingSet {
   * what it holds (`known`) gets only the prompts after its last one when that still holds (outlineSince).
   */
  outline(path: string, known?: unknown): ThreadOutlineReply {
-  return outlineSince(this.#outline(path), known);
+  return outlineSince(this.#outline(path), known, sameIndex);
  }
  #outline(path: string): ThreadOutline {
   return this.snapshot(() => {
@@ -239,9 +221,9 @@ export class WorkingSet {
    const rows = this.db.prepare(`WITH ordered AS (
     SELECT id, ui, row_number() OVER (ORDER BY position)-1 AS ordinal FROM entries WHERE path=? AND ui IS NOT NULL AND ui <> 'null'
    ) SELECT id, ordinal, substr(json_extract(ui,'$.text'),1,120) AS text FROM ordered
-   WHERE json_extract(ui,'$.kind')='user' ORDER BY ordinal DESC LIMIT 2001`).all(path);
-   const value: ThreadOutline = { version: data.version, totalEntries, truncated: rows.length > 2000,
-    users: rows.slice(0,2000).reverse().map(row => ({id:String(row.id),ordinal:Number(row.ordinal),firstLine:String(row.text ?? "").split(/\r?\n/,1)[0]!.slice(0,120)})) };
+   WHERE json_extract(ui,'$.kind')='user' ORDER BY ordinal DESC LIMIT ?`).all(path, OUTLINE_WINDOW + 1);
+   const value: ThreadOutline = { version: data.version, totalEntries, truncated: rows.length > OUTLINE_WINDOW,
+    users: rows.slice(0,OUTLINE_WINDOW).reverse().map(row => ({id:String(row.id),ordinal:Number(row.ordinal),firstLine:String(row.text ?? "").split(/\r?\n/,1)[0]!.slice(0,120)})) };
    this.#outlines.delete(path);this.#outlines.set(path,value);
    if (this.#outlines.size > 32) this.#outlines.delete(this.#outlines.keys().next().value!);
    return value;
@@ -317,10 +299,17 @@ export class WorkingSet {
   if (version && version !== data.version) throw refusal(STALE_VERSION, "Entry changed; refresh this Session");
   const row = this.db.prepare('SELECT id FROM entries WHERE path=? AND id=?').get(source.path, id);
   if (!row) throw refusal(NOT_FOUND, "Entry is not on the current branch");
-  const reader = openPiSessionRange(source.file, { host: source.host, indexPath: `${source.file}.index.sqlite` });
+  // The main thread never waits on the Worker's lock and never creates the index; either case refuses as indexing.
+  const indexPath = indexFile(source);
+  if (!existsSync(indexPath)) throw refusal(INDEXING, "The Session index is missing; retry after indexing completes");
+  const busy = (error: unknown) => (error as { errcode?: number }).errcode === 5 ? refusal(INDEXING, "The Session index is busy; try again.") : error;
+  let reader;
+  try { reader = openPiSessionRange(source.file, { host: source.host, indexPath }); } catch (error) { throw busy(error); }
   try {
    if (derivedVersion(reader.info().version) !== data.version) throw refusal(STALE_VERSION, "Source changed; retry after indexing completes");
-   const projected = projectEntry(reader.entry(id, { full: true }));
+   let native;
+   try { native = reader.entry(id, { full: true }); } catch (error) { throw busy(error); }
+   const projected = projectEntry(native!);
    if (!projected) throw new Error("Entry has no transcript view");
    const bytes = Buffer.from(JSON.stringify(wireEntry(projected)));
    let start = Math.min(bytes.length, Math.max(0, Math.floor(offset))), end = Math.min(bytes.length, start + ENTRY_PAGE_BYTES);

@@ -34,7 +34,7 @@ function addClosedTeam(state) {
   const path = join(state.demo, 'observation.json'), observation = JSON.parse(readFileSync(path, 'utf8'));
   observation.teams.push({ teamName: 'atlas', issues: [], memberships: members.map((m, i) => ({
     membershipId: `m-atlas-${m.name}`, teamName: 'atlas', memberName: m.name, coordinationRole: i ? 'teammate' : 'lead', lifecycle: { state: 'ended' },
-    terminalTarget: { backend: 'herdr', kind: 'pane', targetId: `w9:p${90 + i}` }, session: { kind: 'pi-jsonl-path', locator: m.file }, issues: [],
+    terminalTarget: { backend: 'rex', kind: 'block', targetId: `w9:p${90 + i}` }, session: { kind: 'pi-jsonl-path', locator: m.file }, issues: [],
   })) });
   writeFileSync(path, JSON.stringify(observation));
   return { ids: [...members, solo].map(m => `pi:${m.id}`), lead: `pi:${members[0].id}` };

@@ -11,22 +11,25 @@ import type { AskRequest, AskResult } from "../ask.ts";
 import type { RarebitValue } from "./rarebit.ts";
 import type { ModelPurpose } from "../../hub/helper-models.ts";
 
-/** One reader entry, as the trace-analytics transcript reader returns it (pi-backend.md §3). */
+/**
+ * One reader entry, as AmPi reads it (pi-backend.md §3). The trace-analytics transcript reader returns a TranscriptEntry
+ * (src/types/trace-analytics.d.ts), and the type check requires it to fit here.
+ */
 export type PiReaderEntry = {
 	ref: string;
 	id: string;
 	parent: string | null;
 	t: number | null;
 	kind: string;
-	name?: string;
-	role?: string;
+	name?: string | null;
+	role?: string | null;
 	model?: string;
 	provider?: string;
 	usage?: { input?: number | null; output?: number | null; cacheRead?: number | null; cacheWrite?: number | null; cost?: number | { total?: number | null } | null } | null;
-	blocks?: { type: string; text?: string; id?: string; name?: string; args?: unknown; mimeType?: string }[];
-	result?: { callId: string; isError: boolean; text: string };
-	customType?: string;
-	summary?: string;
+	blocks?: { type: string; text?: string; id?: string | null; name?: string | null; args?: unknown; mimeType?: string | null }[];
+	result?: { callId: string | null; isError: boolean; text: string };
+	customType?: string | null;
+	summary?: string | null;
 	text?: string;
 	/** The assistant turn's native stop reason (`stop`, `toolUse`, `error`, ...), and its error text. */
 	stop?: string;
@@ -91,7 +94,7 @@ export type PiViewContext = {
 	stateDir(view: string): string;
 	sessions(): PiViewSession[];
 	session(threadId: string): PiViewSession | undefined;
-	/** Pi Team Bright membership joined to live Herdr panes and Session files. */
+	/** Pi Team Bright membership joined to live carrier panes and Session files. */
 	teams(): PiTeamMember[];
 	/** Runs `read` inside one store read transaction, so every Session read in it sees the same derived data. */
 	snapshot<T>(read: () => T): T;
@@ -113,8 +116,11 @@ export type PiViewContext = {
 	/** The exact `provider/id` that `ask` would use for `purpose` and `override`; rejects like `ask` with `no_model`. A
 	 * caller checks its model before its first call, so a missing model costs nothing. */
 	model(purpose: ModelPurpose, override?: string): Promise<string>;
-	/** Ask the host to recompute this view's subscriptions (for state that changed outside Session bytes). */
-	invalidate(view: string): void;
+	/**
+	 * Ask the host to recompute this view's subscriptions (for state that changed outside Session bytes). `rows` false
+	 * says the change cannot reach the view's `summarize` fields, so the threads rows are not recomputed.
+	 */
+	invalidate(view: string, rows?: boolean): void;
 };
 
 type ViewOp<S> = S extends OpSpec<infer A, infer R> ? (ctx: PiViewContext, args: A) => Promise<R> : never;
@@ -135,7 +141,7 @@ export type PiView<N extends ViewName> = {
 	 * Which changes recompute a subscription: "thread" (default) changes to the topic's own `threadId`; "any" every
 	 * change on the Host (timeline-like views; memoize per Session and keep the value compact, since it is diffed whole).
 	 * A topic without `threadId` recomputes as "any". A per-Session view reads host state only through its
-	 * PiViewSession and `ctx.teams()`. A Herdr, Teams or limits frame therefore marks only the Sessions whose host inputs
+	 * PiViewSession and `ctx.teams()`. An agents, Teams or limits frame therefore marks only the Sessions whose host inputs
 	 * changed (host.ts #hostInputs), and recomputes "any" views only when a Session or a host-wide value changed; an
 	 * identical frame recomputes nothing. State that changes outside these (a finished model call) calls
 	 * `ctx.invalidate(view)`.

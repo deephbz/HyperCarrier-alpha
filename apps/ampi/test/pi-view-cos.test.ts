@@ -7,7 +7,7 @@ import { Hub } from "../src/hub/hub.ts";
 import type { TimelineValue } from "../src/shared/timeline.ts";
 import { Browser } from "./helpers.ts";
 import { HELPER_MODELS } from "./pi-host-fixtures.ts";
-import { fixture } from "./pi-fixtures.ts";
+import { carrierConfig, carrierEnv, fixture } from "./pi-fixtures.ts";
 
 const T = Date.UTC(2026, 9, 18);
 const line = (o: unknown) => `${JSON.stringify(o)}\n`;
@@ -22,7 +22,7 @@ async function setup(t: { after: (fn: () => unknown) => void }, header: object =
 	const calls = join(f.dir, "model-calls");
 	const fail = join(f.dir, "no-model");
 	const ask = "process.stdin.resume(); process.stdin.on('end', () => console.log('{}'));";
-	const hub = new Hub({ models: HELPER_MODELS, hosts: [{ id: "devbox", label: "devbox", kind: "pi-local", cacheDir: join(f.dir, "cache"), askCommand: [process.execPath, "-e", ask], agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 150, teams: false }, env: { HOME: f.dir, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") } }] }, { token: "c".repeat(64) });
+	const hub = new Hub({ models: HELPER_MODELS, hosts: [{ id: "devbox", label: "devbox", kind: "pi-local", cacheDir: join(f.dir, "cache"), askCommand: [process.execPath, "-e", ask], agentConfig: { ...carrierConfig, agentDir: f.agentDir, pollMs: 30, discoverMs: 150, teams: false }, env: { HOME: f.dir, ...carrierEnv(f.dir) } }] }, { token: "c".repeat(64) });
 	const port = await hub.listen(0);
 	const browser = await Browser.open(port, undefined, `ampi_k_${port}=${"c".repeat(64)}`);
 	t.after(async () => { browser.ws.close(); await hub.close(); });
@@ -50,7 +50,7 @@ test("cos.timeline: reader usage is bucketed across the boundary; stop/error mar
 	blocked.agents[0].agent_status = "working"; f.setState(blocked);
 	await browser.until<TimelineValue>(sid, (v) => v.sessions.some((s) => s.threadId === a.threadId && !s.waiting));
 	appendFileSync(f.sessionA, message("a3", "u2", 903_000, "assistant", { stopReason: "stop" }));
-	// Stopped but still working (Herdr says so): not waiting yet. Idle after the stop: waiting on the owner.
+	// Stopped but still working (the carrier says so): not waiting yet. Idle after the stop: waiting on the owner.
 	await browser.until<TimelineValue>(sid, (v) => v.sessions.some((s) => s.threadId === a.threadId && s.end === T + 903_000 && !s.waiting));
 	blocked.agents[0].agent_status = "idle"; f.setState(blocked);
 	await browser.until<TimelineValue>(sid, (v) => v.sessions.some((s) => s.threadId === a.threadId && s.end === T + 903_000 && s.waiting));

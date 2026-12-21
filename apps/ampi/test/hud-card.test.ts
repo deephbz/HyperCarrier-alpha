@@ -22,7 +22,7 @@ test("the card shows the Session's place and usage; the transcript header names 
 	// With Auto Compact's working budget the ratio matches hc-hud's context.budget slot.
 	const budgeted = hudView(summary({ contextTokens: 18_000, contextWindow: 1_000_000, workingBudget: 200_000 }));
 	assert.equal(text(budgeted.lines[1]!), "9%/200k ⟲— · $1.23 CH97%");
-	// A Session in a Herdr pane runs under a multiplexer, where hc-hud hides the Team slot.
+	// A Session in a carrier target runs under a multiplexer, where hc-hud hides the Team slot.
 	assert.equal(text(hudView(summary({ team: { teamId: "t", role: "worker" }, location: { pane: "p1" } })).lines[0]!), "/workspace/billing");
 	// A Session without a cwd or a Team draws no empty row.
 	assert.deepEqual(hudView(summary({ cwd: "" })).lines.map(text), ["133k/— ⟲— · $1.23 CH97%"]);

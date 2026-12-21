@@ -116,8 +116,8 @@ function same(a: string, b: string): boolean {
 
 /**
  * The hub's Hosts (D15). This machine is always a Pi Host named by its own Host ID (`self`, else AMPI_SELF, else this
- * machine's `hostname`). hub.json lists every other Host. A `local` or `ssh` row names a durable node, which only the
- * durable release serves: the hub skips it, keeps it in hub.json, and reports it in `skipped`.
+ * machine's `hostname`). hub.json lists every other Host. A `local` or `ssh` row names a node of the frozen durable line
+ * (D29): the hub skips it, keeps it in hub.json, and reports it in `skipped`.
  */
 export function loadHubConfig(path = hubConfigPath()): HubConfig & { self: string } {
 	const parsed = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Partial<Omit<HubConfig, "hosts">> & { hosts?: { id: string; label?: string; kind?: string }[] }) : {};
@@ -243,7 +243,7 @@ export class Hub {
 		if (this.links.has(host)) return { key: host };
 		const key = linkKey({ id: host });
 		if (!this.links.has(key)) return { error: { code: "host_unavailable", message: `Host ${host} is unknown` } };
-		if (thread !== undefined && !isPiThreadId(thread)) return { error: { code: "source_unavailable", message: `Host ${host} serves Pi Sessions only; thread ${thread} needs the durable release` } };
+		if (thread !== undefined && !isPiThreadId(thread)) return { error: { code: "source_unavailable", message: `Host ${host} serves Pi Sessions only; thread ${thread} is a durable thread, and the durable line is frozen (D29)` } };
 		return { key };
 	}
 

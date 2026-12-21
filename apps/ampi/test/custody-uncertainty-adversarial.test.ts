@@ -5,7 +5,6 @@ import { mkdirSync } from "node:fs";
 import { ENGINES, open, eventually } from "./resize-edges-fixture.ts";
 import { engineSkip } from "./engines.ts";
 import type { WebSocketRoute } from "playwright";
-// @ts-ignore: browser protocol fixture.
 import { routeFixture } from "../scripts/ux/fixtures.mjs";
 
 // An unanswered request proves neither refusal nor delivery. Custody must retain that distinction in every view.
@@ -53,7 +52,7 @@ for (const [engine, type, path] of ENGINES) for (const placement of ["empty", "n
     const text = (await page.locator('.composer [role="alert"]').allTextContents()).join("\n");
     const evidence = process.env.AMPI_ADV_EVIDENCE;
     if (evidence) { mkdirSync(evidence, { recursive: true }); await page.screenshot({ path: `${evidence}/uncertain-${engine}-${placement}.png` }); }
-    assert.ok(/may already|unknown|uncertain|check the Pi pane/i.test(text), `unknown delivery needs a warning, got: ${JSON.stringify(text)}`);
+    assert.ok(/may already|unknown|uncertain|check the Pi block/i.test(text), `unknown delivery needs a warning, got: ${JSON.stringify(text)}`);
     assert.ok(!/Not sent:/i.test(text), `unknown delivery cannot be labelled Not sent: ${text}`);
   });
 }

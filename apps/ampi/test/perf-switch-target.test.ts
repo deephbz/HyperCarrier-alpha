@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer, type ViteDevServer } from "vite";
-// @ts-expect-error: a plain ESM script without types
 import { SWITCH_TARGET } from "../scripts/perf/browser.mjs";
 
 // The perf switch scenario clicks SWITCH_TARGET inside each sidebar row. A Pi Team Bright leader row toggles its Team

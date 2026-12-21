@@ -42,6 +42,19 @@ function gitDirOf(src: string): string | null {
 }
 
 /**
+ * Self-update timings from `HC_CONTROL_UPDATE_TIMING=<quietMs>,<stableMs>,<jitterMs>`, so a real-Pi test need not wait
+ * the 30 s quiet window. Honored only with `HC_CONTROL_TEST_MODE=1`, so a live Pi that inherits the variable keeps the
+ * defaults. Three integers from 0 to 2^31-1, the range a Node timer keeps, or nothing: any other value keeps the defaults.
+ */
+export function updateTimingFromEnv(env: Record<string, string | undefined> = process.env) {
+  if (env.HC_CONTROL_TEST_MODE !== "1") return {};
+  const parts = env.HC_CONTROL_UPDATE_TIMING?.split(",") ?? [];
+  if (parts.length !== 3 || !parts.every((part) => /^\d{1,10}$/.test(part.trim()) && Number(part) <= 2 ** 31 - 1)) return {};
+  const [quietMs, stableMs, jitterMs] = parts.map(Number);
+  return { quietMs, stableMs, jitterMs };
+}
+
+/**
  * `loaded`: this build. `sessionId()`: the Session the record is kept for. `quiet()`: Pi is idle with nothing
  * queued or compacting. `reload(target)`: run the reload for `target`. `notify(text, level)`: one pane notice.
  * `gitDir`: the checkout's Git directory, or null for none; default: looked up from `src` at the first check.

@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { ENGINES, open } from "./resize-edges-fixture.ts";
 import { engineSkip } from "./engines.ts";
 import type { WebSocketRoute } from "playwright";
-// @ts-ignore: browser fixture adapter is plain ESM.
 import { routeFixture } from "../scripts/ux/fixtures.mjs";
 
 // One draft yields at most one submission. The send takes the draft before any await, so a second activation in the
@@ -79,7 +78,7 @@ for (const [engine, type, path] of ENGINES) {
 		sent.length = 0;
 		await input.fill("/tree");
 		await input.press("Enter");
-		await page.getByText("/tree works only in the Pi pane.").waitFor();
+		await page.getByText("/tree works only in the Pi block.").waitFor();
 		assert.equal(await input.inputValue(), "/tree", "an unsupported command gives the draft back");
 		assert.deepEqual(sent, []);
 	});

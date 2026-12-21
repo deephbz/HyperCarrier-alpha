@@ -1,11 +1,11 @@
-// Stage 2 of D15: the GUI asks Herdr to start or close a Pi agent. Herdr keeps owning panes, tabs, and workspaces;
-// these dialogs only say where, and report what Herdr confirmed. New agent is one dialog for every Host kind: the
+// Stage 2 of D15: the GUI asks the terminal carrier (Rex) to start or close a Pi agent. The carrier keeps owning
+// panes, windows and sessions; these dialogs only say where, and report what the Host confirmed. New agent is one dialog for every Host kind: the
 // chosen Host's kind draws the form (HostKindUi.NewForm), and Pi's form is the default.
 
 import { useEffect, useRef, useState } from "react";
 import type { RelaunchCheck, ThreadRelaunched, ThreadSummary } from "../../../src/shared/protocol.ts";
 import { findHost, hub, type HostState } from "../client.ts";
-import { hostKind } from "../host-kinds.ts";
+import { hostKind, PI_CARRIER, PI_TARGET } from "../host-kinds.ts";
 import { kindUi, type NewFormProps } from "../shell-slots.ts";
 import { hostLabel, hostLabelFor } from "./host-label.ts";
 import { useFeeds } from "../context.ts";
@@ -52,7 +52,10 @@ export function NewAgentDialog({ hosts, defaultHost, beside, onClose }: { hosts:
 	);
 }
 
-/** Where a new Pi agent goes: beside the open Session (its pane, split right or down) or in a new Herdr workspace. */
+/** The carrier the dialogs name, the one that runs Pi Sessions, and its noun for one terminal (host-kinds.ts). */
+const CARRIER = PI_CARRIER, TARGET = PI_TARGET;
+
+/** Where a new Pi agent goes: beside the open Session (its pane, split right or down) or in a new carrier session. */
 function PiNewForm({ host, hosts, beside, onClose }: NewFormProps) {
 	const last = JSON.parse(localStorage.getItem(NEW_AGENT_KEY) ?? "{}") as { host?: string; place?: string; cwd?: Record<string, string> };
 	const besidePane = beside?.location?.pane ? beside : undefined;
@@ -69,7 +72,7 @@ function PiNewForm({ host, hosts, beside, onClose }: NewFormProps) {
 	const [started, setStarted] = useState<string>();
 	// One ID per dialog: a double submit or a retry after a lost response must not start a second agent.
 	const [requestId] = useState(() => newId());
-	const where = place === "workspace" ? "a new Herdr workspace" : `a pane ${place === "right" ? "to the right of" : "below"} ${besidePane?.title ?? "this Session"}`;
+	const where = place === "workspace" ? `a new ${CARRIER} session` : `a ${TARGET} ${place === "right" ? "to the right of" : "below"} ${besidePane?.title ?? "this Pi Session"}`;
 	const create = async () => {
 		if (!cwd.trim()) return setError("Give the agent a working directory on the Host.");
 		setBusy(true);
@@ -83,9 +86,9 @@ function PiNewForm({ host, hosts, beside, onClose }: NewFormProps) {
 				requestId,
 			});
 			localStorage.setItem(NEW_AGENT_KEY, JSON.stringify({ ...last, host, place, cwd: { ...last.cwd, [host]: cwd.trim() } }));
-			// The Session's ID is chosen before Herdr runs anything, so it can be opened at once, even before Pi writes it.
+			// The Session's ID is chosen before the carrier runs anything, so it can be opened at once, even before Pi writes it.
 			const problems = [
-				res.evidence === "unknown" ? `Herdr opened pane ${res.pane ?? ""} but did not confirm that Pi started.` : "",
+				res.evidence === "unknown" ? `${CARRIER} opened ${TARGET} ${res.pane ?? ""} but AmPi has no proof that Pi started.` : "",
 				res.submitted?.error ? `The first message was not sent: ${res.submitted.error.message}` : "",
 			].filter(Boolean);
 			if (!problems.length) {
@@ -105,7 +108,7 @@ function PiNewForm({ host, hosts, beside, onClose }: NewFormProps) {
 		<>
 			<div className="field">
 				Where
-				<Segmented label="Where" value={place} onChange={setPlace} options={[...(besidePane ? [["right", "Beside, right"], ["down", "Beside, below"]] as const : []), ["workspace", "New workspace"]]} />
+				<Segmented label="Where" value={place} onChange={setPlace} options={[...(besidePane ? [["right", "Beside, right"], ["down", "Beside, below"]] as const : []), ["workspace", `New ${CARRIER} session`]]} />
 			</div>
 			<div className="field">
 				Working directory
@@ -113,12 +116,12 @@ function PiNewForm({ host, hosts, beside, onClose }: NewFormProps) {
 			</div>
 			<div className="field">
 				Name (optional)
-				<input value={name} placeholder="shown on the Herdr pane" onChange={(e) => setName(e.target.value)} aria-label="Name" />
+				<input value={name} placeholder={`shown on the ${CARRIER} ${TARGET}`} onChange={(e) => setName(e.target.value)} aria-label="Name" />
 			</div>
 			{place === "workspace" && (
 				<div className="field">
-					Workspace label (optional)
-					<input value={label} placeholder="the directory's name" onChange={(e) => setLabel(e.target.value)} aria-label="Workspace label" />
+					{CARRIER} session label (optional)
+					<input value={label} placeholder="the directory's name" onChange={(e) => setLabel(e.target.value)} aria-label="Session label" />
 				</div>
 			)}
 			<div className="field">
@@ -138,7 +141,7 @@ function PiNewForm({ host, hosts, beside, onClose }: NewFormProps) {
 			{note && <div className="attn-box" role="status">{note} Open the agent to check its state.</div>}
 			<div className="actions">
 				<span className="hint" style={{ marginRight: "auto" }}>
-					Herdr starts Pi in {where} on {hostLabelFor(host, hosts)}.
+					{CARRIER} starts Pi in {where} on {hostLabelFor(host, hosts)}.
 				</span>
 				<button className="btn" onClick={onClose}>
 					{started ? "Close" : "Cancel"}
@@ -164,7 +167,7 @@ function PiNewForm({ host, hosts, beside, onClose }: NewFormProps) {
 	);
 }
 
-/** Closing kills the agent's pane in Herdr; the transcript stays readable from its copy. */
+/** Closing kills the agent's pane in the carrier; the transcript stays readable from its copy. */
 export function CloseAgentDialog({ host, summary, onClose }: { host: string; summary: ThreadSummary; onClose: () => void }) {
 	const [error, setError] = useState<{ code?: string; message: string }>();
 	const [busy, setBusy] = useState(false);
@@ -195,14 +198,14 @@ export function CloseAgentDialog({ host, summary, onClose }: { host: string; sum
 	const lastPane = error?.code === "final_pane";
 	return (
 		<Modal onClose={onClose}>
-			<h2>Close the pane of {summary.title}?</h2>
+			<h2>Close the {TARGET} of {summary.title}?</h2>
 			<p>
-				Herdr closes its pane{place ? ` in ${place}` : ""} and Pi exits{running ? ", interrupting the turn it is running now" : ""}. Text typed in the
-				pane but not sent is lost. The transcript stays here under “Not in a pane”, where Resume starts it again.
+				{CARRIER} closes its {TARGET}{place ? ` in ${place}` : ""} and Pi exits{running ? ", interrupting the turn it is running now" : ""}. Text typed in the
+				{TARGET} but not sent is lost. The transcript stays here under “Not in a {TARGET}”, where Resume starts it again.
 			</p>
-			{summary.team?.role === "lead" && <p className="hint">This is a Pi Team Bright lead. Its workers keep running in their own panes.</p>}
+			{summary.team?.role === "lead" && <p className="hint">This is a Pi Team Bright lead. Its workers keep running in their own {TARGET}s.</p>}
 			{lastPane ? (
-				<div className="err-box" role="alert">It is the last pane in its Herdr workspace; the workspace may close with it. Close it anyway?</div>
+				<div className="err-box" role="alert">It is the last {TARGET} in its {CARRIER} session. Close it anyway?</div>
 			) : (
 				error && <div className="err-box" role="alert">{error.message} Check the Host connection and try again.</div>
 			)}
@@ -211,12 +214,12 @@ export function CloseAgentDialog({ host, summary, onClose }: { host: string; sum
 					Cancel
 				</button>
 				{running && !lastPane && (
-					<button className="btn" disabled={busy} onClick={() => void stop()} title="Interrupt the turn and keep the pane">
+					<button className="btn" disabled={busy} onClick={() => void stop()} title={`Interrupt the turn and keep the ${TARGET}`}>
 						Stop the turn instead
 					</button>
 				)}
 				<button className="btn danger" disabled={busy} onClick={() => void close(lastPane)}>
-					{busy ? "Closing…" : lastPane ? "Close it anyway" : "Close pane"}
+					{busy ? "Closing…" : lastPane ? "Close it anyway" : `Close ${TARGET}`}
 				</button>
 			</div>
 		</Modal>
@@ -226,27 +229,28 @@ export function CloseAgentDialog({ host, summary, onClose }: { host: string; sum
 /**
  * What the owner can do after a relaunch refusal or failure: what is true now, then the next step. A next step must
  * work in the state the failure leaves: after Pi stopped, the pane shows a shell, which AmPi's Close pane no longer
- * recognizes, so the step is Herdr's close and then Resume.
+ * recognizes, so the step is the carrier's close and then Resume.
  */
 function relaunchErrorText(code: string | undefined, message: string, command?: string): string {
 	const said = sentence(message);
-	const shellNext = "When the pane shows a shell, close the pane in Herdr, then Resume.";
+	const shellNext = `When the ${TARGET} shows a shell, close the ${TARGET} in ${CARRIER}, then Resume.`;
 	switch (code) {
-		case "stop_timeout": return `${said} Its queued messages may be lost. ${shellNext} If Pi still runs, quit it in its pane.`;
+		case "stop_timeout": return `${said} Its queued messages may be lost. ${shellNext} If Pi still runs, quit it in its ${TARGET}.`;
 		case "stop_pending": return `Pi got the stop signal from an earlier relaunch and has not exited yet. Nothing was sent. ${shellNext}`;
 		case "start_refused": return command
-			? `${said} To start it here, type this command in the pane's shell. Or close the pane in Herdr, then Resume.`
-			: `${said} The pane is at its shell. Close the pane in Herdr, then Resume.`;
-		case "outcome_unknown": return `An earlier attempt may have started Pi in the pane. Check the pane. If it shows a shell, close the pane in Herdr, then Resume.`;
-		case "binding_changed": case "pane_moved": return "The pane no longer shows this Session. Nothing was stopped. Open the Session from the list to find its pane.";
-		case "no_shell": return "Pi is the only process in this pane, so it cannot start again here. Nothing was stopped. Close the pane, then Resume.";
-		case "not_pi": return "AmPi cannot find the Pi process in this pane. Nothing was stopped. Check the pane in Herdr: if it shows a shell, close it there, then Resume.";
-		case "already_running": return `${said} Open the Session from the list to find the Pi that has it.`;
-		case "herdr_outdated": return "The Herdr on this Host has no `pane process-info`. Nothing was stopped. Update Herdr on this Host, then try again.";
+			? `${said} To start it here, type this command in the ${TARGET}'s shell. Or close the ${TARGET} in ${CARRIER}, then Resume.`
+			: `${said} The ${TARGET} is at its shell. Close the ${TARGET} in ${CARRIER}, then Resume.`;
+		case "outcome_unknown": return `An earlier attempt may have started Pi in the ${TARGET}. Check the ${TARGET}. If it shows a shell, close the ${TARGET} in ${CARRIER}, then Resume.`;
+		case "binding_changed": case "pane_moved": return `The ${TARGET} no longer shows this Session. Nothing was stopped. Open the Session from the list to find its ${TARGET}.`;
+		case "no_shell": return `Pi is the only process in this ${TARGET}, so it cannot start again here. Nothing was stopped. Close the ${TARGET}, then Resume.`;
+		case "not_pi": return `AmPi cannot find the Pi process in this ${TARGET}. Nothing was stopped. Check the ${TARGET} in ${CARRIER}: if it shows a shell, close it there, then Resume.`;
+		case "already_running": return `${said} Stop the other Pi where it runs, then try again.`;
+		// `herdr_outdated`: a Host agent from before the carrier seam.
+		case "carrier_outdated": case "herdr_outdated": return `${CARRIER} on this Host cannot report the processes in a ${TARGET}. Nothing was stopped. Update ${CARRIER} on this Host, then try again.`;
 		case "control_reloading": return "pi-hc-control in this Pi is reloading. Nothing was stopped. Try again in a few seconds.";
-		case "relaunching": return "Pi is already relaunching in this pane. Wait until it is back.";
+		case "relaunching": return `Pi is already relaunching in this ${TARGET}. Wait until it is back.`;
 		case "timeout": return "The Host did not answer in time, so the outcome is unknown. Try again: AmPi continues the same relaunch.";
-		case "start_deferred": return "Pi stopped, but too little time was left to start it. Try again: AmPi starts it in the same pane.";
+		case "start_deferred": return `Pi stopped, but too little time was left to start it. Try again: AmPi starts it in the same ${TARGET}.`;
 		case "host_slow": return `${said} Nothing was stopped. Try again.`;
 		default: return said;
 	}
@@ -341,23 +345,23 @@ export function RelaunchAgentDialog({ host, summary, onClose }: { host: string; 
 				<div role="status">
 					{result.evidence === "started"
 						? <p>Pi relaunched{place ? ` in ${place}` : ""}. The transcript continues.</p>
-						: <p>Pi may not have started{place ? ` in ${place}` : ""}. Check the pane.</p>}
-					{result.evidence === "started" && result.startedBy === "shell" && <p className="hint">Started through the pane's shell: Herdr counted the pane busy because of a shell helper.</p>}
+						: <p>Pi may not have started{place ? ` in ${place}` : ""}. Check the {TARGET}.</p>}
+					{result.evidence === "started" && result.startedBy === "shell" && <p className="hint">Started by typing the command into the {TARGET}'s shell.</p>}
 					{returned > 0 && <p className="hint">{plural(returned, "queued message")} came back to the composer as not sent.</p>}
 					{result.warning && <p className="hint">{result.warning}</p>}
 				</div>
 			) : (
 				<>
-					<p>Pi exits and starts again in its pane{place ? ` in ${place}` : ""}, on the same Session. Settings, extensions, model catalogs and the Pi build load fresh.</p>
+					<p>Pi exits and starts again in its {TARGET}{place ? ` in ${place}` : ""}, on the same Session. Settings, extensions, model catalogs and the Pi build load fresh.</p>
 					{phase === "confirm" && check && (
 						<ul className="hint">
-							{busy && <li>Pi is {check.activity === "compacting" ? "compacting" : check.activity === "blocked" ? "waiting for an answer in its pane" : "running a turn"}. Relaunch stops it first; the partial answer is lost.</li>}
+							{busy && <li>Pi is {check.activity === "compacting" ? "compacting" : check.activity === "blocked" ? `waiting for an answer in its ${TARGET}` : "running a turn"}. Relaunch stops it first; the partial answer is lost.</li>}
 							{check.queued > 0 && <li>{plural(check.queued, "queued message")} come back to AmPi's composer as not sent, with their text.</li>}
-							{!check.editorEmpty && <li>The Pi pane's input box has text, or AmPi cannot read it. Relaunch discards it.</li>}
+							{!check.editorEmpty && <li>The Pi {TARGET}'s input box has text, or AmPi cannot read it. Relaunch discards it.</li>}
 							{!check.control && <li>This Pi has no control socket, so AmPi cannot see its queue.</li>}
 							{check.dropped.length > 0 && <li>Pi started with flags a relaunch does not repeat: <code>{check.dropped.join(" ")}</code>. The new Pi gets only the Session.</li>}
-							{worker && <li>This Pi is Team Worker {worker}. Its lead sees the exit. The same Session starts again in this pane.</li>}
-							{summary.team?.role === "lead" && <li>This is a Pi Team Bright lead. Its Workers keep running in their own panes.</li>}
+							{worker && <li>This Pi is Team Worker {worker}. Its lead sees the exit. The same Session starts again in this {TARGET}.</li>}
+							{summary.team?.role === "lead" && <li>This is a Pi Team Bright lead. Its Workers keep running in their own {TARGET}s.</li>}
 						</ul>
 					)}
 					{phase === "error" && error && (
@@ -428,7 +432,7 @@ export function ResumeAgentDialog({ host, summary, onClose }: { host: string; su
 	return (
 		<Modal onClose={onClose}>
 			<h2>Resume {summary.title}</h2>
-			<p>Herdr starts Pi on this Session again, in {summary.cwd || "its directory"}. The transcript continues where it stopped.</p>
+			<p>{CARRIER} starts Pi on this Session again, in {summary.cwd || "its directory"}. The transcript continues where it stopped.</p>
 			<div className="field">
 				Where
 				<select value={beside} onChange={(e) => setBeside(e.target.value)} aria-label="Where">
@@ -437,7 +441,7 @@ export function ResumeAgentDialog({ host, summary, onClose }: { host: string; su
 							Beside {t.title} ({[t.location?.workspaceLabel, t.location?.tabLabel].filter(Boolean).join(" › ")})
 						</option>
 					))}
-					<option value="">In a new Herdr workspace</option>
+					<option value="">In a new {CARRIER} session</option>
 				</select>
 			</div>
 			{beside && (

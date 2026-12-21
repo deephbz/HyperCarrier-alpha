@@ -2,24 +2,9 @@ import type { JsonValue } from "../shared/json.ts";
 import { injectedMessage, toolArgsPreview } from "../shared/entry-shapes.ts";
 import type { PiBlock, PiEntry } from "../shared/protocol.ts";
 import { TOOL_TEXT_LIMIT } from "../shared/tool-text-limit.ts";
-type ReaderEntry = {
-	ref: string;
-	id: string;
-	parent: string | null;
-	t: number | null;
-	kind: "human" | "injected" | "assistant" | "tool" | "compaction" | "branch-summary" | "other";
-	name?: string | null;
-	role?: string;
-	model?: string;
-	usage?: { input?: number | null; output?: number | null; cacheRead?: number | null; cacheWrite?: number | null; cost?: number | null };
-	blocks?: ({ type: "text"; text: string } | { type: "thinking"; text: string } | { type: "toolCall"; id: string; name: string; args: JsonValue } | { type: "image"; mimeType: string })[];
-	result?: { callId: string; isError: boolean; text: string };
-	customType?: string;
-	summary?: string;
-	text?: string;
-	stop?: string;
-	error?: string;
-};
+import type { TranscriptEntry } from "../../../trace-analytics/src/sources/transcript.mjs";
+/** The full entry the trace-analytics reader returns (src/types/trace-analytics.d.ts). */
+type ReaderEntry = TranscriptEntry;
 
 const clip = (text: string, limit: number) => (text.length <= limit ? { text, truncated: false } : { text: text.slice(0, limit), truncated: true });
 
@@ -71,8 +56,10 @@ export function projectEntry(e: ReaderEntry): PiEntry | undefined {
 			const blocks: PiBlock[] = [];
 			for (const b of e.blocks ?? []) {
 				if (b.type === "text" || b.type === "thinking") blocks.push({ type: b.type, text: b.text });
-				else if (b.type === "toolCall") blocks.push({ type: "tool", callId: b.id, name: b.name, args: toolArgsPreview(b.name, b.args) });
-				else if (b.type === "image") blocks.push({ type: "image", mimeType: b.mimeType });
+				// The reader writes null for a missing native id, name or mimeType, and the wire types have no null: Pi
+				// always writes them, so the assertions below state that assumption instead of checking it.
+				else if (b.type === "toolCall") blocks.push({ type: "tool", callId: b.id!, name: b.name!, args: toolArgsPreview(b.name!, b.args as JsonValue) });
+				else if (b.type === "image") blocks.push({ type: "image", mimeType: b.mimeType! });
 			}
 			return {
 				id: e.id,
@@ -86,7 +73,8 @@ export function projectEntry(e: ReaderEntry): PiEntry | undefined {
 		case "tool": {
 			const r = e.result ?? { callId: "", isError: false, text: e.text ?? "" };
 			const { text, truncated } = clip(r.text, TOOL_TEXT_LIMIT);
-			return { id: e.id, kind: "tool-result", ...(ts ? { ts } : {}), callId: r.callId, name: e.name ?? "", isError: r.isError, text, truncated };
+			// A tool result without a native toolCallId has a null callId (see the toolCall note above).
+			return { id: e.id, kind: "tool-result", ...(ts ? { ts } : {}), callId: r.callId!, name: e.name ?? "", isError: r.isError, text, truncated };
 		}
 		case "compaction":
 			return { id: e.id, kind: "compaction", summary: e.summary ?? e.text ?? "", ...(ts ? { ts } : {}) };

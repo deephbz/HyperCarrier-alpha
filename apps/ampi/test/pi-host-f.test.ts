@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { PI_VIEWS } from "../src/pi/views/index.ts";
 import { PiHost } from "../src/pi/host.ts";
 import { iso, user, setup, testView } from "./pi-host-fixtures.ts";
-// Change marking of the threads list, split from pi-host-d.test.ts: each host input alone, then random Herdr frames.
+// Change marking of the threads list, split from pi-host-d.test.ts: each host input alone, then random carrier frames.
 
 test("pi host: each host input alone updates only its Session's row", async (t) => {
 	const changed: string[] = [];
@@ -38,12 +38,12 @@ test("pi host: each host input alone updates only its Session's row", async (t) 
 	await step("working to idle", status("w1:p2", "idle"), (v) => v.threads["pi:sess-a"].activity === "idle", ["pi:sess-a"]);
 	await step("a model's context window", () => writeFileSync(join(f.agentDir, "models-store.json"), JSON.stringify({ prov: { models: [{ id: "model-x", contextWindow: 1_000_000 }] } })),
 		(v) => v.threads["pi:sess-a"].contextWindow === 1_000_000, ["pi:sess-a"]);
-	await step("a pane label", () => f.setState({ ...f.state, agents: f.state.agents.map((a: any) => (a.pane_id === "w1:p1" ? { ...a, terminal_title_stripped: "renamed" } : a)) }),
+	await step("a pane label", () => f.setState({ ...f.state, agents: f.state.agents.map((a: any) => (a.pane_id === "w1:p1" ? { ...a, label: "renamed" } : a)) }),
 		(v) => v.threads["pi:sess-b"].title === "renamed", ["pi:sess-b"]);
 	await step("the pane closes", () => f.setState({ ...f.state, agents: f.state.agents.filter((a: any) => a.pane_id !== "w1:p1") }), (v) => v.threads["pi:sess-b"] && !v.threads["pi:sess-b"].live, ["pi:sess-b"]);
 });
 
-test("pi host: the threads audit finds no row that change marking missed over random Herdr frames", async (t) => {
+test("pi host: the threads audit finds no row that change marking missed over random carrier frames", async (t) => {
 	const audit = PiHost.AUDIT_MS;
 	PiHost.AUDIT_MS = 120;
 	t.after(() => void (PiHost.AUDIT_MS = audit));
@@ -57,8 +57,8 @@ test("pi host: the threads audit finds no row that change marking missed over ra
 	// One input changes per frame, so a change marking that misses it leaves the row stale until the audit.
 	const changes: ((s: any) => void)[] = [
 		(s) => { const a = pick(s.agents) as any; a.agent_status = pick(["idle", "working", "blocked", "unknown"]); },
-		(s) => { const a = pick(s.agents) as any; a.terminal_title_stripped = pick(["pi", "pi task", undefined]); },
-		(s) => { const a = pick(s.agents) as any; a.name = pick([a.pane_id, "renamed"]); },
+		(s) => { const a = pick(s.agents) as any; a.cwd = pick(["/work", "/work/sub"]); },
+		(s) => { const a = pick(s.agents) as any; a.label = pick([a.pane_id, "renamed"]); },
 		(s) => { const x = pick(s.tabs) as any; x.label = pick(["main", "spare", "other", "renamed"]); },
 		(s) => { const x = pick(s.workspaces) as any; x.label = pick(["alpha", "beta", "renamed"]); },
 	];

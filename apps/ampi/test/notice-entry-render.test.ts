@@ -33,7 +33,7 @@ test("notice row: a server render draws a Pi notice before the hub lists any Hos
 });
 
 test("notice row: the link key names the kind before the Host list arrives, and the kind supplies the text of an entry without a message", (t) => {
-	hostKinds.push({ source: "fake", sourceLabel: "fake", matches: () => false, ownsThread: (id: string) => id.startsWith("x."), herdr: false, reader: true });
+	hostKinds.push({ source: "fake", sourceLabel: "fake", matches: () => false, ownsThread: (id: string) => id.startsWith("x."), reader: true });
 	kindUis.fake = { thread: { noticeMessage: (entry: { entryKind: string; text?: string }) => ({ kind: "notice", label: entry.entryKind, text: `From the kind: ${entry.text}` }) } };
 	t.after(() => {
 		hostKinds.pop();

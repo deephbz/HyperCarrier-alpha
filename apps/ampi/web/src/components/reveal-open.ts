@@ -15,7 +15,7 @@ type Held = { open?: boolean; byReveal: boolean; scope: number };
 export function useRevealOpen(reveal: number | undefined): [boolean | undefined, (open: boolean) => void] {
 	const scope = useContext(RevealScope);
 	const [held, setHeld] = useState<Held>(() => ({ open: reveal ? true : undefined, byReveal: Boolean(reveal), scope }));
-	// eslint-disable-next-line react-hooks/exhaustive-deps
+	// Only a new reveal request opens it; it takes `scope` as of that request.
 	useEffect(() => { if (reveal) setHeld({ open: true, byReveal: true, scope }); }, [reveal]);
 	const open = held.byReveal && held.scope !== scope ? undefined : held.open;
 	return [open, (next) => { if (next !== open) setHeld({ open: next, byReveal: false, scope }); }];

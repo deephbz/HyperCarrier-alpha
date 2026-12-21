@@ -65,11 +65,16 @@ export class Browser {
 				this.seq.set(frame.sid, 0);
 				this.stale.delete(frame.sid);
 				this.snaps.set(frame.sid, (this.snaps.get(frame.sid) ?? 0) + 1);
+			} else if (frame.t === "ops" && !this.seq.has(frame.sid)) {
+				// No snapshot to apply it to: the web client drops it, so the replica would miss it.
+				this.gaps.push(`sid ${frame.sid}: ops ${frame.n} before a snapshot`);
 			} else if (frame.t === "ops") {
 				const expected = (this.seq.get(frame.sid) ?? 0) + 1;
 				if (frame.n !== expected) this.gaps.push(`sid ${frame.sid}: ${frame.n} != ${expected}`);
 				this.seq.set(frame.sid, frame.n);
-				this.values.set(frame.sid, applyImmutable(this.values.get(frame.sid), frame.ops));
+				// After a gap the ops may name paths the replica lacks: that is the gap's evidence, not a crash of the socket.
+				try { this.values.set(frame.sid, applyImmutable(this.values.get(frame.sid), frame.ops)); }
+				catch (error) { this.gaps.push(`sid ${frame.sid}: ops ${frame.n} do not apply: ${(error as Error).message}`); }
 			}
 			for (const listener of this.#listeners) listener();
 		});

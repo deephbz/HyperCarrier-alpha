@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Hub } from "../src/hub/hub.ts";
 import { Browser } from "./helpers.ts";
-import { fixture } from "./pi-fixtures.ts";
+import { carrierConfig, carrierEnv, fixture } from "./pi-fixtures.ts";
 
 const TOKEN = "e".repeat(64);
 const DAY = 86_400_000, OLD = 240;
@@ -35,11 +35,11 @@ test("pi working set: new, appended and live Sessions get rows before a warm cac
  // Two old Sessions resume today, so their sources grow past the copies.
  for (const i of [7, 200]) appendFileSync(file(`old${i}`), user("again", "u39", `resumed old${i}`));
  for (const name of ["new-a", "new-b", "new-c"]) writeFileSync(file(name), session(`sess-${name}`, Date.now(), 3));
- const pane = (name: string, id: string) => ({ pane_id: id, workspace_id: "w1", tab_id: "w1:tA", name, terminal_title_stripped: `pi ${name}`, cwd: "/work", agent_status: "idle", focused: false, agent: "pi", agent_session: { kind: "path", agent: "pi", value: file(name) } });
+ const pane = (name: string, id: string) => ({ pane_id: id, workspace_id: "w1", tab_id: "w1:tA", label: name, cwd: "/work", agent_status: "idle", agent: "pi", agent_session: { kind: "path", agent: "pi", value: file(name) } });
  f.setState({ sessionsDir: dir, workspaces: [{ workspace_id: "w1", label: "HC" }], tabs: [{ tab_id: "w1:tA", workspace_id: "w1", label: "Work" }], agents: [pane("new-a", "w1:p1"), pane("new-b", "w1:p2"), pane("old7", "w1:p3")] });
  const hub = new Hub({ hosts: [{ id: "devbox", label: "devbox", kind: "pi-local", cacheDir,
-  agentConfig: { agentDir: f.agentDir, pollMs: 30, discoverMs: 300, teamsMs: 0 },
-  env: { HOME: f.dir, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") } }] }, { token: TOKEN });
+  agentConfig: { ...carrierConfig, agentDir: f.agentDir, pollMs: 30, discoverMs: 300, teamsMs: 0 },
+  env: { HOME: f.dir, ...carrierEnv(f.dir) } }] }, { token: TOKEN });
  const port = await hub.listen(0);
  const browser = await Browser.open(port, undefined, `ampi_k_${port}=${TOKEN}`);
  t.after(async () => { browser.ws.close(); await hub.close(); });

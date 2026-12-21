@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Hub } from "../src/hub/hub.ts";
 import { Browser, ownHome, tempHome } from "./helpers.ts";
-import { fixture, replaceFile, stopFixture, type Fixture } from "./pi-fixtures.ts";
+import { carrierConfig, carrierEnv, fixture, type Fixture, replaceFile, stopFixture } from "./pi-fixtures.ts";
 import { controlRequest } from "../src/arc/service/connection.ts";
 // @ts-expect-error Build script runs as native ESM.
 import { buildArcService } from "../scripts/build-arc-service.mjs";
@@ -126,10 +126,10 @@ export async function arcFixture(t: { after(fn: () => unknown): void }, rttMs = 
 			hosts: hosts.map((host, index) => ({
 				id: `host-${index + 1}`, label: `host-${index + 1}`, kind: "pi-local" as const,
 				cacheDir: join(stateDir, `host-${index + 1}`), remoteNode: shim,
-				agentConfig: { agentDir: host.agentDir, pollMs: 30, discoverMs: 150, teams: false, arcBundle: "" },
+				agentConfig: { ...carrierConfig, agentDir: host.agentDir, pollMs: 30, discoverMs: 150, teams: false, arcBundle: "" },
 				askCommand: models[index].command,
 				env: { HOME: host.dir, AMPI_HOME: join(host.dir, "ampi"), PI_CODING_AGENT_DIR: host.agentDir,
-					HERDR_BIN: join(host.dir, "herdr"), FAKE_HERDR_STATE: join(host.dir, "state.json"), FAKE_HERDR_LOG: join(host.dir, "calls.jsonl") },
+					...carrierEnv(host.dir) },
 			})),
 			models: { rarebitAsk: "synthetic/model" },
 		}, { home, token: "d".repeat(64) });
@@ -200,9 +200,9 @@ process.on('SIGTERM',stop);process.stdin.on('end',stop);child.on('exit',()=>proc
 `, { mode: 0o755 });
 		const home = ownHome(stateDir);
 		const config = { id: "host-1", label: "host-1", kind: "pi-local" as const, cacheDir: join(stateDir, "host"), remoteNode: shim,
-			agentConfig: { agentDir: host.agentDir, pollMs: 30, discoverMs: 150, teams: false, arcBundle: body },
+			agentConfig: { ...carrierConfig, agentDir: host.agentDir, pollMs: 30, discoverMs: 150, teams: false, arcBundle: body },
 			env: { HOME: host.dir, AMPI_HOME: join(host.dir, "ampi"), PI_BIN: options.missingPi ? join(host.dir, "missing-pi") : model.command[1], PI_CODING_AGENT_DIR: host.agentDir,
-				HERDR_BIN: join(host.dir, "herdr"), FAKE_HERDR_STATE: join(host.dir, "state.json"), FAKE_HERDR_LOG: join(host.dir, "calls.jsonl") } };
+				...carrierEnv(host.dir) } };
 		const hub = new Hub({ hosts: [config] }, { home, token: "a".repeat(64) });
 		let closed = false;
 		const handle = { hub, stateDir, name, wire, ackHold, cut, inject, browser: undefined as unknown as Browser, sid: 0, async close() {

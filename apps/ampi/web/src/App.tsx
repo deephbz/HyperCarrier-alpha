@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import type { ThreadsState, ThreadSummary } from "../../src/shared/protocol.ts";
 import { findHost, type HostState, useHosts, useTopic, useVersionSkew } from "./client.ts";
 import { skewText } from "../../src/shared/skew.ts";
-import { CommandPalette, DisplayDialog, HelpDialog, HostSetupDialog, Palette } from "./components/Dialogs.tsx";
+import { CommandPalette, DisplayDialog, HelpDialog, HostSetupDialog, Palette, type PaletteScope } from "./components/Dialogs.tsx";
 import { Overview } from "./components/Overview.tsx";
 import { NewAgentDialog } from "./components/PiDialogs.tsx";
 import { PiPanel, piPanels } from "./views/PiPanel.tsx";
@@ -12,7 +13,7 @@ import { type HostThreads, Sidebar, SidebarIcon } from "./components/Sidebar.tsx
 import { SessionUnresolved } from "./components/SessionUnresolved.tsx";
 import { appLayers } from "./slot-registry.ts";
 import { ThreadView } from "./components/ThreadView.tsx";
-import { hashRoute, href, MOD, type Route } from "./util.ts";
+import { FIND_SESSIONS, hashRoute, href, MOD, type Route } from "./util.ts";
 import { FeedsContext, FocusIntentContext, FocusPlacementContext } from "./context.ts";
 import { requestNotificationPermission, useAttention } from "./attention.ts";
 import { perfMarkPainted } from "./perf.ts";
@@ -234,12 +235,22 @@ export function App() {
 	useKeyAction("focus.composer", sessionView ? () => { focusIntent("composer.toggle"); } : undefined);
 	// A palette's own chord closes it; ⌘K and ⌘⇧K switch palettes and keep the typed query (the dispatcher gates the rest).
 	const paletteQuery = useRef("");
-	const openPalette = (which: "palette" | "commands") => setDialog((open) => {
-		if (open === which) return undefined;
-		if (open !== "palette" && open !== "commands") paletteQuery.current = "";
-		return which;
-	});
+	// FIND_SESSIONS searches Session names, so it opens the Sessions scope; ⌘K keeps the palette's last scope.
+	const paletteScope = useRef<PaletteScope | undefined>(undefined);
+	const openPalette = (which: "palette" | "commands") => {
+		paletteScope.current = undefined;
+		setDialog((open) => {
+			if (open === which) return undefined;
+			if (open !== "palette" && open !== "commands") paletteQuery.current = "";
+			return which;
+		});
+	};
 	useKeyAction("session.palette", () => openPalette("palette"));
+	useEffect(() => {
+		const find = (event: Event) => { paletteQuery.current = String((event as CustomEvent<string>).detail ?? ""); paletteScope.current = "sessions"; setDialog("palette"); };
+		window.addEventListener(FIND_SESSIONS, find);
+		return () => window.removeEventListener(FIND_SESSIONS, find);
+	}, []);
 	useKeyAction("command.palette", () => openPalette("commands"));
 	useKeyAction("display", () => setDialog("display"));
 	useKeyAction("help", () => setDialog((open) => (open === "help" ? undefined : "help")));
@@ -362,16 +373,19 @@ export function App() {
 			setOneSide(narrow);
 			if (!narrow) setDrawer(false);
 		};
-		const resize = () => setWindowWidth(viewWidth());
+		// The resize event runs in the frame it paints: render now, so that frame never shows the old width's layout
+		// classes (has-panel without panel-overlay leaves the main column 0 px wide just above the phone breakpoint).
+		const measure = () => setWindowWidth(viewWidth());
+		const resize = () => flushSync(measure);
 		overlay();
-		resize();
+		measure();
 		sideOverlayQuery.addEventListener("change", overlay);
 		window.addEventListener("resize", resize);
-		window.addEventListener("ampi:display", resize);
+		window.addEventListener("ampi:display", measure);
 		return () => {
 			sideOverlayQuery.removeEventListener("change", overlay);
 			window.removeEventListener("resize", resize);
-			window.removeEventListener("ampi:display", resize);
+			window.removeEventListener("ampi:display", measure);
 		};
 	}, []);
 	useEffect(() => {
@@ -511,10 +525,10 @@ export function App() {
 				<PiPanel name={panel} host={route.host} threadId={route.thread} summary={summary} entry={route.entry} extra={kindPanels} setPanel={setPanelTracked} />
 			</div>}
 			{dialog === "new" &&
-				// A new agent starts in Herdr (D15 stage 2).
+				// A new agent starts in the Host's carrier (D15 stage 2).
 				<NewAgentDialog hosts={hosts} defaultHost={route.host} beside={summary} onClose={closeDialog} />}
 			{dialog === "host" && <HostSetupDialog onClose={() => setDialog(undefined)} />}
-			{dialog === "palette" && <Palette data={data} query={paletteQuery.current} onQuery={(query) => { paletteQuery.current = query; }} onClose={() => setDialog(undefined)} />}
+			{dialog === "palette" && <Palette data={data} query={paletteQuery.current} scope={paletteScope.current} onQuery={(query) => { paletteQuery.current = query; }} onClose={() => setDialog(undefined)} />}
 			{dialog === "commands" && <CommandPalette query={paletteQuery.current} onQuery={(query) => { paletteQuery.current = query; }} onClose={() => setDialog(undefined)} />}
 			{dialog === "display" && <DisplayDialog onClose={() => setDialog(undefined)} />}
 			{dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)} />}

@@ -19,51 +19,42 @@ export const controlRequest = (store: string, command: ControlCommand, timeout?:
 import { maintainHost, maintenanceLaunch, parseArcArgs } from "../src/arc/service/client.ts";
 import { piSource } from "../src/arc/service/source.ts";
 import { fingerprint, storeAnswer } from "../src/arc/core/construct.ts";
+import { serviceClock } from "./arc-virtual-clock.ts";
+
+// Build the two service bundles once per test process. Cases rewrite their bundle files, so each
+// case receives its own fresh copies of the cached bytes.
+let bundles: Promise<{ body: string; version: string; next: string; version2: string }> | undefined;
+export function serviceBundles() {
+ return bundles ??= (async () => {
+  const dir = mkdtempSync(join(tmpdir(), "arc-runtime-bundles-"));
+  try {
+   const built = await buildArcService(join(dir, "service.mjs"), { buildOrder: 100, releaseLine: "stable" });
+   assert.equal(built.sourceReader, true);
+   const next = await buildArcService(join(dir, "next.mjs"), { buildOrder: 200, releaseLine: "stable" });
+   return { body: readFileSync(built.output, "utf8"), version: built.version, next: readFileSync(next.output, "utf8"), version2: next.version };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+ })();
+}
 
 export async function fixture(t: any, virtualTime = false) {
  const dir = mkdtempSync(join(tmpdir(), "arc-runtime-")), agent = join(dir, "agent"), bundle = join(dir, "service.mjs");
- mkdirSync(agent); const built = await buildArcService(bundle, { buildOrder: 100, releaseLine: "stable" });
- assert.equal(built.sourceReader, true);
- const original = readFileSync(bundle, "utf8");
- const { version: version2 } = await buildArcService(join(dir, "next.mjs"), { buildOrder: 200, releaseLine: "stable" });
+ mkdirSync(agent);
+ const { body: original, version, next, version2 } = await serviceBundles();
+ writeFileSync(bundle, original); writeFileSync(join(dir, "next.mjs"), next);
+ const built = { version };
  const pi = join(dir, "pi"); writeFileSync(pi, `#!${process.execPath}\nconsole.log('{"status":"ready"}');\n`); chmodSync(pi, 0o755);
  const settings = (extra = {}) => writeFileSync(join(agent, "settings.json"), JSON.stringify({ ampi_arc: { model: "fixture/model", auto: false, ...extra } })); settings();
  const runner = join(dir, "runner.mjs"); writeFileSync(runner, `import {readFileSync} from 'node:fs'; const file=process.argv[2]; const m=await import(file); console.log(JSON.stringify(await m.manage(readFileSync(file,'utf8'),JSON.parse(process.argv[3]))));`);
- const clockPath = join(dir, "clock.sock"), preload = join(dir, "clock.mjs");
- if (virtualTime) writeFileSync(preload, `
-import { mock } from 'node:test';
-import { createServer } from 'node:net';
-import { isMainThread } from 'node:worker_threads';
-import { rmSync } from 'node:fs';
-if (isMainThread && process.argv[2] === '_locked' && JSON.parse(process.argv[3]).op === 'ensure') {
- rmSync(${JSON.stringify(clockPath)}, { force: true });
- mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() });
- let ticks = 0;
- const interval = globalThis.setInterval;
- globalThis.setInterval = (callback, ms, ...args) => interval(() => { ticks++; callback(...args); }, ms);
- const server = createServer(socket => {
-  socket.once('data', data => {
-   const before = Date.now(); mock.timers.tick(Number(data));
-   socket.end(JSON.stringify({ elapsed: Date.now() - before, ticks }));
-  });
- });
- await new Promise(resolve => server.listen(${JSON.stringify(clockPath)}, resolve));
-}
-`);
- async function advance(ms: number) {
-  return new Promise<{ elapsed: number; ticks: number }>((resolve, reject) => {
-   const socket = createConnection(clockPath); let body = "";
-   socket.setTimeout(5000, () => socket.destroy(new Error("fixture clock did not reply")));
-   socket.once("connect", () => socket.write(String(ms))); socket.on("data", data => body += data);
-   socket.once("error", reject); socket.once("end", () => { try { resolve(JSON.parse(body)); } catch (e) { reject(e); } });
-  });
- }
+ const clock = virtualTime ? serviceClock(dir) : undefined;
+ const advance = async (ms: number) => { if (!clock) throw new Error("This Arc fixture runs on real time"); return clock.advance(ms); };
+ // Proves that every scan of the resident's virtual clock, with its dispatch step, has finished.
+ const scanned = async () => { if (!clock) throw new Error("This Arc fixture runs on real time"); await clock.scanned(agent, until); };
  const pids = new Set<number>(), managers = new Map<ReturnType<typeof spawn>, Promise<void>>();
  let tearingDown = false, closed: Promise<void> | undefined;
  async function manage(op: string, extra: any = {}, next = false, env = {}) {
   if (tearingDown) throw new Error("Arc fixture is closed");
   const result = await new Promise<any>((resolve, reject) => {
-   const child = spawn(process.execPath, [runner, next ? join(dir, "next.mjs") : bundle, JSON.stringify({ op, host: "synthetic", agentDir: agent, timeoutMs: 10000, ...extra })], { cwd: dir, env: { HOME: dir, PATH: process.env.PATH, PI_BIN: pi, ...(virtualTime ? { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` } : {}), ...env }, stdio: ["ignore", "pipe", "pipe"] });
+   const child = spawn(process.execPath, [runner, next ? join(dir, "next.mjs") : bundle, JSON.stringify({ op, host: "synthetic", agentDir: agent, timeoutMs: 10000, ...extra })], { cwd: dir, env: { HOME: dir, PATH: process.env.PATH, PI_BIN: pi, ...clock?.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
    const ended = new Promise<void>(resolve => child.once("close", () => resolve()));
    managers.set(child, ended); void ended.then(() => managers.delete(child));
    let out = "", err = ""; const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("manager hung: " + err)); }, 15000);
@@ -87,7 +78,7 @@ if (isMainThread && process.argv[2] === '_locked' && JSON.parse(process.argv[3])
   })();
  }
  t.after(close);
- return { dir, agent, bundle, close, stamp: { id: built.version, order: 100, line: "stable" }, store: join(agent, "ampi-arc"), manage, advance, settings, version: built.version, version2, body: original, pids };
+ return { dir, agent, bundle, close, stamp: { id: built.version, order: 100, line: "stable" }, store: join(agent, "ampi-arc"), manage, advance, scanned, settings, version: built.version, version2, body: original, pids };
 }
 
 export async function until(check: () => Promise<boolean> | boolean, message: string) {

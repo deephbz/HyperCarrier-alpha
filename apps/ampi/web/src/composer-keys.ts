@@ -1,3 +1,4 @@
+import { PI_CARRIER, PI_TARGET } from "./host-kinds.ts";
 // Composer submission keys also supply the help rows and busy hint.
 export const COMPOSER_KEYS = [
 	{ key: "Enter", help: "Send, or steer while the agent works", whenBusy: "steer" },
@@ -21,7 +22,7 @@ export function composerHint(state: HintState, idle?: (state: HintState) => stri
 	if (busy) return touch ? `Message · ${COMPOSER_KEYS[0].key} steers` : COMPOSER_BUSY_HINT;
 	if (idle) return idle(state);
 	if (control) return touch ? "Message · Enter starts a turn" : `Message the agent… (Enter starts a turn, Shift+Enter adds a line, / for commands${images ? ", paste or drop images" : ""})`;
-	return touch ? "Message · Enter types in Herdr" : "Message the agent… (Enter types it into the Herdr pane, Shift+Enter adds a line)";
+	return touch ? `Message · Enter types in its ${PI_TARGET}` : `Message the agent… (Enter types it into its ${PI_CARRIER} ${PI_TARGET}, Shift+Enter adds a line)`;
 }
 
 /**

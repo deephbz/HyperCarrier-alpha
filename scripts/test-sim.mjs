@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Run each installed simulator lane. Child suites own their oracles; this runner never
 // guesses missing oracle counts from a green test exit. Detailed logs remain inspectable.
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultPiRoot } from '../packages/hc-pi-sim/src/index.mjs';
@@ -28,10 +28,33 @@ for (const name of readdirSync(join(root, 'packages')).sort()) {
   if (name === 'hc-pi-sim' || manifest.scripts?.['test:sim']) lanes.push({ name, args: ['--prefix', `packages/${name}`, 'run', 'test:sim'] });
 }
 lanes.push({ name: 'composition', args: ['--prefix', 'packages/hc-pi-sim', 'run', 'test:sim:composition'] });
+// Lanes are independent processes, each with its own temporary root, so they run concurrently: the wall time is the
+// slowest lane, not the sum. HC_SIM_LANE_CONCURRENCY=1 restores serial runs.
+const concurrency = Math.max(1, Number(process.env.HC_SIM_LANE_CONCURRENCY) || Math.ceil(availableParallelism() / 2));
+const runLane = (lane) => new Promise((done) => {
+  const laneTemp = mkdtempSync(join(temp, `${lane.name}-`));
+  const child = spawn('npm', lane.args, { cwd: root, env: { ...env, TMPDIR: laneTemp, TMP: laneTemp, TEMP: laneTemp } });
+  let stdout = '', stderr = '', signal = null, error;
+  child.stdout.setEncoding('utf8').on('data', (text) => { stdout += text; });
+  child.stderr.setEncoding('utf8').on('data', (text) => { stderr += text; });
+  const timer = setTimeout(() => child.kill('SIGTERM'), 180000);
+  child.on('error', (cause) => { error = cause; });
+  child.on('close', (status, closeSignal) => { clearTimeout(timer); signal = closeSignal; done({ status, signal, stdout, stderr, error }); });
+});
+// Solo lanes run alone after the pool. Blackmagic's own simulator leaves performance.now() real, and Pi stamps
+// durationMs from it, so its exact-replay test (B6) fails under load (2 of 3 concurrent remote runs on 2026-12-16; 0 of 8
+// solo). Remove the entry once that simulator virtualizes performance.now() as pi-sim does.
+const SOLO = new Set(['pi-openai-blackmagic-compact']);
+const runs = new Array(lanes.length);
+const timed = async (at) => { const started = Date.now(); runs[at] = { ...(await runLane(lanes[at])), wallMs: Date.now() - started }; };
+const pooled = [...lanes.keys()].filter((at) => !SOLO.has(lanes[at].name));
+await Promise.all(Array.from({ length: Math.min(concurrency, pooled.length) }, async () => {
+  while (pooled.length) await timed(pooled.shift());
+}));
+for (const at of lanes.keys()) if (SOLO.has(lanes[at].name)) await timed(at);
 const rows = [], receipts = [];
-for (const lane of lanes) {
-  const started = Date.now();
-  const run = spawnSync('npm', lane.args, { cwd: root, env, encoding: 'utf8', timeout: 180000, maxBuffer: 32 * 1024 * 1024 });
+for (const [at, lane] of lanes.entries()) {
+  const run = runs[at];
   const log = `${run.stdout ?? ''}${run.stderr ?? ''}${run.error ? `\n${run.error.message}` : ''}`;
   writeFileSync(join(output, `${lane.name}.log`), log);
   const reports = [...log.matchAll(/SIM_REPORT (\{[^\n]+\})/g)].map(match => JSON.parse(match[1]));
@@ -43,7 +66,7 @@ for (const lane of lanes) {
   else rows.push({ lane: lane.name.replace('pi-openai-blackmagic-compact', 'blackmagic'), pi,
     family: catalog[lane.name]?.[0] ?? 'unreported', authority: catalog[lane.name]?.[1] ?? 'unreported',
     doc: 'n/r', adv: 'n/r', notes: 'n/r', speed, status: run.status === 0 ? 'suite-ok' : 'FAIL' });
-  receipts.push({ lane: lane.name, exitCode: run.status, signal: run.signal, wallMs: Date.now() - started, reports });
+  receipts.push({ lane: lane.name, exitCode: run.status, signal: run.signal, wallMs: run.wallMs, reports });
 }
 const columns = ['lane', 'pi', 'family', 'authority', 'doc', 'adv', 'notes', 'speed', 'status'];
 const widths = columns.map(key => Math.max(key.length, ...rows.map(row => String(row[key]).length)));

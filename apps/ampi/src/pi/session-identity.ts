@@ -2,7 +2,6 @@
 // Session by its identity while the derive Worker rebuilds a head that another build's derivation wrote (WorkingSet.load
 // hides that head).
 import { open, type FileHandle } from "node:fs/promises";
-// @ts-ignore: shared reader is plain ESM.
 import { sessionRef } from "../../../trace-analytics/src/sources/session-state.mjs";
 import type { SessionIdentity } from "./working-set-types.ts";
 

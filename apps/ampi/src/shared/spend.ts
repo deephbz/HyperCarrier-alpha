@@ -1,6 +1,5 @@
 // The one spend rule (apps/trace-analytics/src/sources/spend.mjs), typed for the hub and the web.
 // The label's words live there; every cost figure prints through it.
-// @ts-ignore: shared reader is plain ESM.
 import * as rule from "../../../trace-analytics/src/sources/spend.mjs";
 
 type SpendClass = "responses" | "failed" | "compaction" | "tools";
@@ -10,8 +9,14 @@ type SpendClass = "responses" | "failed" | "compaction" | "tools";
  */
 export type Spend = { usd: number | null; covers: SpendClass[]; mixed?: true; unread?: number };
 
-/** What a Session history's assistant entries hold: Pi rows and every Timeline lane, on both backends. */
-export const HISTORY_COVERS: readonly SpendClass[] = rule.HISTORY_COVERS;
+/**
+ * What a Pi Session's history figure counts: Pi rows and every Timeline lane. The working set sums what Pi's own Session
+ * total counts (derive-worker withPiUsage): responses and failed attempts, plus compaction, whose summary call Pi records
+ * as usage. A tool model call counts when its usage is recorded, as a usage entry or on its tool result entry, as Pi's
+ * total counts it. A tool call that records no usage is missing, so the label still names tool calls as left out.
+ * The shared rule's HISTORY_COVERS (responses, failed) describes a reader that sums assistant entries only.
+ */
+export const HISTORY_COVERS: readonly SpendClass[] = [...rule.HISTORY_COVERS, "compaction"];
 export const ALL_COVERS: readonly SpendClass[] = rule.CLASSES;
 
 /**

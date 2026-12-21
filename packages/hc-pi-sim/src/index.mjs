@@ -8,3 +8,4 @@ export { CACHE_RULES, cacheShape, checkCacheHistory, assertCacheSafe } from './c
 export { replay, explore, fc, normalizeTrace } from './replay.mjs';
 export { validateRequest } from './request-contract.mjs';
 export { assertEntriesPreserved, eventsOf } from './monitors.mjs';
+export { captureAgentSurface, captureSurfaceBaseline, assertSurfaceGolden } from './surface.mjs';

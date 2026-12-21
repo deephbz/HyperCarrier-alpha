@@ -23,7 +23,7 @@ async function reloading(t: any, { deadlineIn, ...fields }: { deadlineIn: number
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	replaceFile(descriptorPath(f), JSON.stringify({ ...live, state: "reloading", targetStamp: controlStamp(), deadline: Date.now() + deadlineIn, ...fields }));
 	const send = (content: string) => browser.req("devbox", "thread.submit", { threadId: "pi:sess-a", content, whenBusy: "steer" });
-	const keys = () => f.herdrCalls().filter((c: string[]) => c.some((a) => a.includes("held")));
+	const keys = () => f.carrierCalls().filter((c: unknown[]) => c.some((a) => typeof a === "string" && a.includes("held")));
 	return { f, browser, threads, send, keys };
 }
 
@@ -84,7 +84,7 @@ test("pi host: a reloading descriptor with a dead pid never holds: the Session q
 	const started = Date.now();
 	const sent: any = await send("held stale");
 	// A hold ends only with a live control or a control_reloading refusal (remote-agent.cjs holdForReload), so keys
-	// prove no hold ran. A hold also waits out the reload window (10 s here); the keys route itself costs several Herdr
+	// prove no hold ran. A hold also waits out the reload window (10 s here); the keys route itself costs several carrier
 	// calls, over 1 s on a loaded runner, so the bound is the window, not a keys latency budget.
 	assert.equal(sent.via, "keys");
 	assert.deepEqual(keys().map((c: string[]) => c.at(-1)), ["held stale"], "today's route typed the send into the pane");

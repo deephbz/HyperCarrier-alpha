@@ -93,7 +93,7 @@ export const STEPS = {
   'graph-task': async p => { await button(p, 'Graph').click(); await p.locator('.ptb-node button').first().click(); },
   build: async (p, r) => { await button(p, 'Build').click(); await p.locator('[data-panel="arc"]').getByText(r.reject ? /failed|rejected|error/i : /Building|Waiting/).first().waitFor(); },
   'new-agent': newDialog,
-  'new-workspace': async p => { await newDialog(p); await button(p, 'New workspace').click(); },
+  'new-workspace': async p => { await newDialog(p); await button(p, 'New Rex session').click(); },
   'new-error': async p => { await newDialog(p); await p.getByLabel('Working directory', { exact: true }).fill('/work/demo'); await p.getByRole('dialog').getByRole('button', { name: /^Start/ }).click(); await p.getByRole('alert').waitFor(); },
   'close-agent': async p => { await more(p); await button(p, 'Close pane…').click(); },
   'close-error': async p => { await more(p); await button(p, 'Close pane…').click(); await button(p, 'Close pane').click(); await p.getByRole('alert').waitFor(); },

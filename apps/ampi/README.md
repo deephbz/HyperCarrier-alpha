@@ -2,13 +2,13 @@
 
 AmPi is an experimental, single-user GUI and local hub for Pi Sessions. This export is a midway snapshot for technical testing. It combines Timeline, Arcs, Rarebit, Team views, and HC Control. It serves Pi Hosts only; the [Alpha README](../../README.md) names the durable release.
 
-AmPi has live Herdr integration paths, but full UX acceptance remains open. Open work remains in Arc cache, boundaries, model behavior, commands, and performance.
+AmPi has live terminal-carrier (Rex) integration paths, but full UX acceptance remains open. Open work remains in Arc cache, boundaries, model behavior, commands, and performance.
 
 ## Requirements
 
 - Node.js 22.19 or newer.
 - macOS or a compatible Unix environment for local process and tmux discovery.
-- Optional: Pi, Herdr, SSH, and tmux for live Session discovery and control.
+- Optional: Pi, Rex, SSH, and tmux for live Session discovery and control.
 
 ## Install and run
 
@@ -31,7 +31,7 @@ npm --workspace @hypercarrier/ampi run build:web
 npm --workspace @hypercarrier/ampi run deploy:check
 ```
 
-The export includes synthetic test coverage and real Herdr integration code. The receipt above covers one live integration observation. Full UX acceptance remains open.
+The export includes synthetic test coverage and real terminal-carrier integration code. The receipt above covers one live integration observation. Full UX acceptance remains open.
 
 ## macOS app
 

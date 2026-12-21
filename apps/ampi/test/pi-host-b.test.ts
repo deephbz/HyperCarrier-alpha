@@ -57,7 +57,7 @@ test("pi host: Find before the Host indexes a Session answers Indexing; the thre
 	const thread = browser.sub("devbox", { kind: "thread", threadId: "pi:sess-c" });
 	const sessionC = join(f.sessionA, "..", "c.jsonl");
 	writeFileSync(sessionC, line({ type: "session", version: 3, id: "sess-c", timestamp: iso(0), cwd: "/work" }) + user("u1", null, 1, "check the selector"));
-	f.setState({ ...f.state, agents: [...f.state.agents, { pane_id: "w1:p4", workspace_id: "w1", tab_id: "w1:tB", name: "w1:p4", cwd: "/work", agent_status: "idle", focused: false, agent: "pi", agent_session: { kind: "path", agent: "pi", value: sessionC } }] });
+	f.setState({ ...f.state, agents: [...f.state.agents, { pane_id: "w1:p4", workspace_id: "w1", tab_id: "w1:tB", label: "w1:p4", cwd: "/work", agent_status: "idle", agent: "pi", agent_session: { kind: "path", agent: "pi", value: sessionC } }] });
 	await browser.until<any>(thread, (v) => Boolean(v.sourceVersion));
 	assert.equal((await ask()).total, 1, "the unchanged request answers once the Host announces the index");
 });
@@ -77,7 +77,7 @@ test("pi host: submit goes through the control socket with its evidence; without
 	// Session B runs in an idle pane with no control extension: the message is typed into the pane.
 	const typed = await browser.req("devbox", "thread.submit", { threadId: "pi:sess-b", content: "go on", whenBusy: "followUp" });
 	assert.deepEqual(typed, { via: "keys", evidence: "sent" });
-	assert.ok(f.herdrCalls().some((c) => c.includes("prompt") && c.includes("go on")));
+	assert.ok(f.carrierCalls().some((c) => c[0] === "type" && c.includes("go on")));
 
 	await assert.rejects(browser.req("devbox", "thread.submit", { threadId: "pi:unknown", content: "x", whenBusy: "steer" }), /Unknown Session/);
 	await assert.rejects(browser.req("devbox", "thread.compact", { threadId: "pi:sess-a" }), /not available for Pi Sessions/);

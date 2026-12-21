@@ -8,7 +8,6 @@ import { chromium, webkit, type Browser, type Page } from "playwright";
 import { loadBudget, PAGE_LOAD_MS } from "./page-load.ts";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
-// @ts-ignore: shared browser discovery is plain ESM.
 import { findChrome } from "../scripts/perf/browser.mjs";
 import { chromiumCase, engineSkip } from "./engines.ts";
 import { catchAllRoute } from "./catch-all-route.ts";

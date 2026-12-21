@@ -5,7 +5,6 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-// @ts-ignore: the perf scripts are plain ESM.
 import { parseTrace } from "../scripts/perf/report.mjs";
 
 const traceModule = new URL("../src/trace.ts", import.meta.url).href;
@@ -41,26 +40,26 @@ await new Promise((r) => setTimeout(r, 300));
 		const text = readFileSync(join(dir, files[0]), "utf8");
 		assert.ok(text.endsWith("\n"), "each flush ends with a whole line");
 		const events = parseTrace(text);
-		const named = (name: string) => events.filter((e: { name: string }) => e.name === name);
-		assert.equal(named("process_name")[0].args.name, "hub");
-		assert.equal(named("thread_name")[0].args.name, "main");
-		assert.equal(named("listen")[0].ph, "i");
-		const [outer] = named("outer"), [inner] = named("inner");
+		const named = (name: string) => events.filter((e) => e.name === name);
+		assert.equal(named("process_name")[0]!.args.name, "hub");
+		assert.equal(named("thread_name")[0]!.args.name, "main");
+		assert.equal(named("listen")[0]!.ph, "i");
+		const outer = named("outer")[0]!, inner = named("inner")[0]!;
 		assert.ok(inner.ts >= outer.ts && inner.ts + inner.dur <= outer.ts + outer.dur, "nested spans nest in time");
-		assert.deepEqual(named("load").map((e: { ph: string }) => e.ph), ["b", "e"]);
+		assert.deepEqual(named("load").map((e) => e.ph), ["b", "e"]);
 		const inserts = named("INSERT INTO x (a) VALUES (?)");
 		assert.equal(inserts.length, 2, "statement names are whitespace-collapsed SQL with no bound values");
-		assert.deepEqual(inserts[0].args, { db: "read", op: "run", changes: 1 });
-		assert.equal(named("SELECT a FROM x")[0].args.rows, 2);
-		const iterated = named("SELECT a FROM x WHERE a > ?")[0];
+		assert.deepEqual(inserts[0]!.args, { db: "read", op: "run", changes: 1 });
+		assert.equal(named("SELECT a FROM x")[0]!.args.rows, 2);
+		const iterated = named("SELECT a FROM x WHERE a > ?")[0]!;
 		assert.equal(iterated.ph, "i");
 		assert.equal(iterated.args.rows, 2);
-		assert.equal(named("CREATE TABLE x (a INTEGER)")[0].args.op, "exec");
-		assert.equal(named("clock-sync")[0].ph, "X");
+		assert.equal(named("CREATE TABLE x (a INTEGER)")[0]!.args.op, "exec");
+		assert.equal(named("clock-sync")[0]!.ph, "X");
 		assert.ok(named("event-loop-delay-ms").length >= 1);
-		assert.ok(named("memory-mb").some((e: { args: { rss?: number } }) => e.args.rss! > 0));
+		assert.ok(named("memory-mb").some((e) => e.args.rss > 0));
 		// Shared clock: Unix epoch µs.
-		assert.ok(Math.abs(named("listen")[0].ts / 1000 - Date.now()) < 60_000);
+		assert.ok(Math.abs(named("listen")[0]!.ts / 1000 - Date.now()) < 60_000);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -101,8 +100,8 @@ t.flushTrace();
 		assert.equal(helpers, "function", "a traced cursor keeps the native Iterator helpers");
 		assert.equal(all, 50);
 		const [file] = readdirSync(join(dir, "trace"));
-		const iterated = parseTrace(readFileSync(join(dir, "trace", file), "utf8")).filter((e: { name: string }) => e.name === "SELECT a FROM x");
-		assert.deepEqual(iterated.map((e: { args: { rows: number } }) => e.args.rows), [3, 3, 1, 50], "each cursor records one span with the rows it read, when it ends");
+		const iterated = parseTrace(readFileSync(join(dir, "trace", file), "utf8")).filter((e) => e.name === "SELECT a FROM x");
+		assert.deepEqual(iterated.map((e) => e.args.rows), [3, 3, 1, 50], "each cursor records one span with the rows it read, when it ends");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

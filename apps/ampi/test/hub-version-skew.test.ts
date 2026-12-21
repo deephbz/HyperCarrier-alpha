@@ -22,7 +22,7 @@ test("version skew: a page of another build reads, and the hub refuses its pin a
 	const old = await Browser.open(port, undefined, cookie, "0ld0ld0ld0ld");
 	const unsaid = await Browser.open(port, undefined, cookie, null);
 	t.after(() => { old.ws.close(); unsaid.ws.close(); });
-	const herdr = f.herdrCalls().length;
+	const writes = f.carrierCalls().length;
 
 	for (const page of [old, unsaid]) {
 		// Reads: a subscription and a read op.
@@ -36,7 +36,7 @@ test("version skew: a page of another build reads, and the hub refuses its pin a
 	}
 	assert.deepEqual(hub.pins.list(), [], "no pin was made");
 	assert.equal(ctl.requests.filter((r) => r.op === "submit").length, 0, "no message reached the control");
-	assert.equal(f.herdrCalls().length, herdr, "no message reached Herdr");
+	assert.equal(f.carrierCalls().length, writes, "no message reached the carrier");
 
 	// The page of the hub's build acts.
 	await browser.hub("pins.set", { host: "devbox", threadId: "pi:sess-a", pinned: true });

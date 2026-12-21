@@ -25,7 +25,11 @@ On `session_start` the extension writes, under
 
 - `<sessionId>.sock`, mode 0600;
 - `<sessionId>.json`: `{ schema: "hc-control/1", sessionId, sessionFile, pid,
-  nonce, startedAt, version, socket }`.
+  nonce, startedAt, version, socket, carrierTargets? }`. `carrierTargets` is
+  the same list as `status.carrierTargets`, so a reader joins a Session to
+  its carrier target without a socket call. It is empty outside a carrier and
+  absent in descriptors from older builds. Activity is in `status` only,
+  because it changes.
 
 `socket` is the actual socket path. When the preferred path exceeds the unix
 socket limit (103 bytes), the socket lives in a private `hc-ctl-<uid>/`
@@ -48,6 +52,26 @@ nothing reaches Pi. To update, pull the checkout Pi loads this package from.
 The sources are `.ts`, so `/reload` loads the new code.
 `test/reload.sim.test.mjs` proves it in pi-sim, and
 `test/reload.rpc.test.mjs` in the installed Pi.
+
+`status.carrierTargets` names the terminal targets this process runs in, read
+once from the environment the carrier set (`src/observation.ts`):
+`[{ carrier: "rex", target: <REX_BLOCK>, server?: <REX_SERVER> }]` and
+`{ carrier: "herdr", target: <HERDR_PANE_ID> }`. The list is empty outside a
+carrier. When one carrier runs inside the other, both appear and their order
+says nothing about which is inner. A Rex block ID survives moves and a
+restored restart; a Herdr pane ID can change when the pane moves, so the
+Herdr entry can be stale.
+
+`status.activity` is `{ state, since }` with `state` `idle`, `working`, or
+`blocked`, and `since` the epoch milliseconds of the last change. `blocked`
+adds `prompt` (the dialog kind: `select`, `confirm`, `input`, `editor`,
+`custom`) and `title` (first line, at most 200 characters) when one is set. It
+comes from Pi extension events: `ui_prompt_start`/`ui_prompt_end` (Pi 1.7.0
+or newer) make it `blocked`, which wins over work; `agent_start` until
+`agent_settled`, a compaction, or Pi not idle make it `working`. Pi's own TUI
+dialogs (startup login and trust, core overlays) emit no extension event, so
+they read as `idle` here; Pi's OSC 7501 program status reports them to the
+carrier. A new Session in the same process starts `idle`.
 
 Self-update (`src/update.ts`): AmPi names the build it expects in
 `status.expect`. The control runs `/hc-control-reload` itself when all of
@@ -74,7 +98,10 @@ file stats only. After the reload, the pane shows one notice:
 load `expect`, the notice names both builds and says to restart the Session;
 the control does not try that build again. `test/update.test.mjs` covers each
 guard; `test/reload.rpc.test.mjs` proves the path in the installed Pi and
-checks that the command never reaches the model.
+checks that the command never reaches the model. That test sets
+`HC_CONTROL_UPDATE_TIMING=<quietMs>,<stableMs>,<jitterMs>` to `200,50,0`
+together with `HC_CONTROL_TEST_MODE=1`. Without that marker, or with a
+malformed value or one above 2^31-1 ms, the 30 s, 2 s and 5 s defaults hold.
 
 `submit` takes `text`, `deliverAs`, and optional `images`: at most 8
 `{ data, mimeType }` objects with base64 `data` and a PNG, JPEG, GIF, or WebP

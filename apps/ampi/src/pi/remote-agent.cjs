@@ -3,7 +3,7 @@
 // Sent inline over `ssh -T <alias> node -` (or run locally); nothing is installed. Zero dependencies.
 // Config: HCM_CFG = base64 JSON. Stdout: one JSON frame per line. Stdin: one JSON command per line.
 //
-// Out: hello, reset/chunk (Session bytes), agents {agents, panes, layout}, teams, limits, ack, live, beat, status.
+// Out: hello, reset/chunk (Session bytes), alias {path, canonical} (a copied path names another copied path's file), agents {agents, panes, layout}, teams, limits, ack, live, beat, status.
 // In:  {t:'submit', id, session, pane?, text, deliverAs: 'steer'|'followUp', images?: [{data, mimeType}]}
 //        images go only through a live control; text may then be empty
 //      {t:'submit', id, pane, expectSession, text, deliverAs}   a spawned Session with no file yet (pane from the ledger)
@@ -16,39 +16,44 @@
 //      {t:'screen', id, session, pane, ms}   stream a pane's screen for ms
 //      {t:'watch', panes:[...]}              live screen of watched panes while active
 //      {t:'spawn', id, requestId, sessionId | resume, cwd, beside?, direction?, label?, name?, prompt?}
-//                                            new Pi agent in Herdr (contract section 5), once per requestId
+//                                            new Pi agent in a carrier target (contract section 5), once per requestId
 //      {t:'close', id, session, pane, lastPane?}   close a Session's pane
 //      {t:'relaunch', id, requestId, session, pane, force?, check?, budgetMs?}
 //                                            stop Pi in its pane and start it on the same Session file there
 //                                            (contract section 5); `check` reports what a relaunch would lose
+//   One live Pi per Session file: a resume `spawn` and a relaunch refuse `already_running`, naming the holder, while
+//   a live control descriptor in any known control dir (this agent dir's, ~/.pi/agent's) names the file, whatever
+//   carrier runs that Pi. A Pi without a live pi-hc-control endpoint there is not seen (sessionHolders).
 //   A `submit`, `commands` or `command` frame may carry `holdMs`: how long a send may wait for a relaunched Pi.
 //
 // Writes route to the Session's hc-control socket when its descriptor is live (same file, same nonce);
-// otherwise to Herdr keys after rechecking the exact pane<->Session binding (`herdr agent get`).
+// otherwise to carrier keys after rechecking the exact target<->Session binding (plan D1, D3). The terminal carrier
+// (Rex) is reached only through the carrier seam (carrier.cjs); `pane` in frames is a carrier target id, `workspace` a
+// carrier group and `tab` a carrier window.
 //
 // cfg (all optional):
 //   host            Host ID reported in hello (default os.hostname(); the hub knows the SSH alias)
 //   offsets         { path: byteOffset } already copied by the hub
 //   tailBytes       0 = ship whole Sessions
-//   pollMs, discoverMs, teamsMs, teams, ptbObservation, herdrSession
+//   pollMs, discoverMs, teamsMs, teams, ptbObservation
+//   carrierModules  { file name: source } of carrier.cjs and its implementation, from the hub (agent-modules.ts)
+//   carrierEntry    the implementation's file name in carrierModules (default carrier-rex.cjs)
+//   carrierModule   a module file to load instead (tests: test/fake-carrier.cjs)
+//   carrierServer, carrierOptions   passed to the module's createCarrier
+//   statusRefreshMs how often every target's program status is read again (default 10000)
 //   agentDir        Pi agent dir (default $PI_CODING_AGENT_DIR or ~/.pi/agent)
 //   autoCompactResolve  hc-auto-compact's settings resolver as a data: module URL, from the hub (agent-modules.ts)
 //   controlStamp    the pi-hc-control build the hub expects; each status op names it as `expect`, and a control on
 //                   the same protocol updates itself to it (pi-hc-control update.ts)
 //   controlStatusMs status query timeout per socket (default 500)
 //   controlSubmitMs submit/abort reply timeout (default 130000; the extension waits up to 120 s on compaction)
-//   keys.typeArgv   Herdr argv that types literal text without submitting.
-//                   Default ['pane','send-text','{pane}','{text}'].
 //   keys.followUp   key tokens that queue the typed text as a follow-up. Default ['alt+enter'].
 //   keys.interrupt  key tokens that interrupt a turn. Default ['esc'].
-//   agentStartMs    `herdr agent start --timeout` (default 30000); the process gets a few seconds more.
-//   shellReadyMs    how long a pane this agent just made may stay `agent_pane_busy` while its shell starts, and how long a
-//                   relaunch asks again while Herdr's refusal stays the same (default 15000)
-//   shellSettleMs   typed start: how long the busy pane's shell must stay the same before AmPi types (default 1000)
-//   promptDrawMs    typed start: how long after the first screen change once Pi exited the shell may take to draw its
-//                   prompt; a later change means someone typed (default 1000)
-//   promptEndPattern typed start: a RegExp source the prompt row must match (default [❯$%#>➜λ»]$)
-//   terminalPattern typed start: a RegExp source for a terminal device (default ^/dev/(tty|pts/|console)); tests only
+//   agentStartMs    how long a typed start waits for Pi to report itself ready (OSC 7501 app=pi) (default 30000)
+//   shellReadyMs    how long a start waits for the target's shell to own the terminal (default 15000)
+//   shellSettleMs   relaunch: how long the shell's prompt row must stay the same before AmPi types (default 1000)
+//   spawnControlMs  spawn: how long the first prompt waits for the new Pi's control before it is typed (default 5000)
+//   promptEndPattern relaunch: a RegExp source the prompt row must match (default [❯$%#>➜λ»]$)
 //   relaunchStopMs  how long a relaunch waits for Pi to exit after SIGTERM (default 10000)
 //   relaunchControlMs  how long a relaunch waits for the new Pi's control socket (default 10000)
 const fs = require('fs');
@@ -66,8 +71,8 @@ delete process.env.HCM_CFG;
 const CONTROL_PROTOCOL = cfg.controlProtocol;
 
 // ---- perf trace ----
-// With AMPI_TRACE=<runDir> the agent records Chrome Trace Event spans on the Unix-epoch µs clock: frames sent, Herdr
-// calls, control requests, Session reads. It writes <runDir>/trace-<pid>-0.json on exit. Args hold no text or
+// With AMPI_TRACE=<runDir> the agent records Chrome Trace Event spans on the Unix-epoch µs clock: frames sent,
+// carrier calls, control requests, Session reads. It writes <runDir>/trace-<pid>-0.json on exit. Args hold no text or
 // paths. Off, each site is one boolean check. The hub evals this file, so the tracer is inline.
 const traceDir = process.env.AMPI_TRACE || '';
 const tracing = traceDir !== '';
@@ -104,8 +109,8 @@ const shellReadyMs = cfg.shellReadyMs ?? 15_000;
 const shellSettleMs = cfg.shellSettleMs ?? 1000;
 const relaunchStopMs = cfg.relaunchStopMs ?? 10_000;
 const relaunchControlMs = cfg.relaunchControlMs ?? 10_000;
+const spawnControlMs = cfg.spawnControlMs ?? 5000;
 const keys = {
-  typeArgv: ['pane', 'send-text', '{pane}', '{text}'],
   followUp: ['alt+enter'],
   interrupt: ['esc'],
   ...(cfg.keys || {}),
@@ -170,99 +175,209 @@ function flush() {
 const tracked = new Map(); // path -> { offset }
 const forgotten = new Map(Object.entries(cfg.forgotten || {})); // path -> source watermark; unchanged old Team records cannot recopy it
 
-// ---- Herdr CLI ----
-// A set HERDR_BIN is the only candidate: a slow answer must never fall through to another Herdr server on PATH.
-const herdrCandidates = process.env.HERDR_BIN ? [process.env.HERDR_BIN] : ['herdr', path.join(os.homedir(), '.local/bin/herdr')];
-function herdrBin() {
-  for (const p of herdrCandidates) {
-    const ts = tracing ? traceNow() : 0;
-    try { cp.execFileSync(p, ['--version'], { stdio: 'ignore', timeout: 3000 }); return p; } catch {} finally { if (tracing) traceSpan('herdr --version', 'startup', ts); }
+// ---- Carrier (plan D2: carrier.cjs is the one seam; this agent calls nothing else) ----
+// The Host's terminal carrier (Rex on dev/rex). The hub ships carrier.cjs and its implementation inline as
+// `cfg.carrierModules` ({ file name: source }, entry `cfg.carrierEntry`, default carrier-rex.cjs), because the agent
+// runs from stdin with no files beside it. `cfg.carrierModule` names a module file instead (tests: a fake carrier).
+// Run as a file with neither, the agent loads carrier-rex.cjs beside it. The module exports createCarrier(options).
+// name -> exports, over the modules the hub shipped; null when it shipped none. The seam's helpers come from here
+// even when `cfg.carrierModule` replaces the implementation.
+const loadShipped = (() => {
+  const sources = cfg.carrierModules;
+  if (!sources || typeof sources !== 'object') return null;
+  const loaded = new Map();
+  const load = (name) => {
+    if (loaded.has(name)) return loaded.get(name).exports;
+    if (typeof sources[name] !== 'string') throw new Error(`the hub did not ship carrier module ${name}`);
+    const mod = { exports: {} };
+    loaded.set(name, mod);
+    const req = (spec) => /^\.\.?\//.test(spec) ? load(path.basename(spec)) : require(spec);
+    new Function('module', 'exports', 'require', sources[name])(mod, mod.exports, req);
+    return mod.exports;
+  };
+  return load;
+})();
+function loadCarrierModule() {
+  if (typeof cfg.carrierModule === 'string' && cfg.carrierModule) return require(cfg.carrierModule);
+  if (loadShipped) return loadShipped(cfg.carrierEntry || 'carrier-rex.cjs');
+  return require(path.join(__dirname, 'carrier-rex.cjs'));
+}
+/** The seam's own helpers (carrier.cjs): shipped by the hub, else beside this file. Null when neither loads. */
+function loadSeam() {
+  try { return loadShipped ? loadShipped('carrier.cjs') : require(path.join(__dirname, 'carrier.cjs')); } catch { return null; }
+}
+let carrier = null, seam = null;
+try {
+  const m = loadCarrierModule();
+  const make = m.createCarrier ?? m.createRexCarrier;
+  carrier = make({ server: cfg.carrierServer || 'local', ...(cfg.carrierOptions || {}) });
+  seam = loadSeam();
+  process.stderr.write('remote-agent carrier: loaded\n');
+} catch (e) {
+  process.stderr.write(`remote-agent carrier: none (${String(e?.message || e).slice(0, 200)})\n`);
+}
+let carrierId = null; // identity() of the last successful check: { carrier, server, version, apiRevision }
+let carrierReady = false, checking, stream = null, unsubscribe = null;
+// Each check emits one status frame, as each discovery pass did before; the hub shows the last one.
+function checkCarrier() {
+  if (!carrier) {
+    out({ t: 'status', state: 'no terminal carrier on this host', at: Date.now() });
+    return Promise.resolve(false);
   }
-  return null;
-}
-let herdr, probing;
-// One stderr line per change of the chosen Herdr: the path only, never arguments.
-function useHerdr(p) {
-  if (p === herdr) return;
-  herdr = p;
-  process.stderr.write(`remote-agent herdr: ${p || 'none'}\n`);
-}
-useHerdr(herdrBin());
-// A failed probe is not final: one slow answer under load must not leave the agent without Herdr until restart.
-function reprobeHerdr() {
-  probing ||= herdrCandidates.reduce((prior, p) => prior.then((found) => found || new Promise((resolve) => {
-    const ts = tracing ? traceNow() : 0;
-    cp.execFile(p, ['--version'], { timeout: 3000 }, (err) => {
-      if (tracing) traceSpan('herdr --version', 'ipc', ts, { ok: !err });
-      resolve(err ? null : p);
-    });
-  })), Promise.resolve(null)).then((found) => { if (found && !herdr) useHerdr(found); return !!herdr; }).finally(() => { probing = null; });
-  return probing;
-}
-const herdrSession = cfg.herdrSession || 'default';
-const scoped = (argv) => ['--session', herdrSession, ...argv];
-let sessionReady = false, checking;
-// A scoped CLI call can create a missing server. Every retry starts with this list.
-function checkSession() {
-  if (!herdr) return reprobeHerdr().then((found) => found && checkSession());
   const ts = tracing ? traceNow() : 0;
-  checking ||= new Promise((resolve) => cp.execFile(herdr, ['session', 'list', '--json'], { timeout: 3000 }, (err, stdout) => {
-    if (tracing) traceSpan('herdr session list', 'ipc', ts, { ok: !err });
-    let running = false;
-    try { running = !err && JSON.parse(stdout).sessions.some((s) => s.name === herdrSession && s.running === true); } catch {}
-    sessionReady = running;
-    out({ t: 'status', state: running ? 'live' : `session ${herdrSession} not running`, at: Date.now() });
-    resolve(running);
-  })).finally(() => { checking = null; });
+  checking ||= carrier.identity().then((id) => { carrierId = id; return { ok: true }; }, (e) => ({ ok: false, why: String(e?.message || e).slice(0, 200) }))
+    .then(({ ok, why }) => {
+      if (tracing) traceSpan('carrier identity', 'ipc', ts, { ok });
+      carrierReady = ok;
+      out({ t: 'status', state: ok ? 'live' : `carrier unreachable: ${why}`, at: Date.now() });
+      if (ok && !unsubscribe) subscribe();
+      return ok;
+    }).finally(() => { checking = null; });
   return checking;
 }
-function runHerdr(argv, options, cb) {
-  if (!sessionReady) return cb(new Error('Herdr session unavailable'));
+// Carrier error codes as the hub sees them. `unreachable` and `unknown` say nothing about whether a write landed.
+const CARRIER_CODES = { unreachable: 'carrier_unavailable', not_found: 'not_found', busy: 'busy', refused: 'refused', unknown: 'carrier_failed' };
+const AMBIGUOUS = new Set(['carrier_unavailable', 'carrier_failed']);
+/**
+ * One carrier request. Returns { value } | { error: { code, message } }. A carrier that cannot be reached marks the
+ * carrier unchecked, so the next request checks it first.
+ */
+async function carrierCall(method, ...args) {
+  if (!carrier) return { error: { code: 'no_route', message: 'no terminal carrier on this host' } };
+  if (!carrierReady && !await checkCarrier()) return { error: { code: 'carrier_unavailable', message: 'the terminal carrier on this host does not answer' } };
   const ts = tracing ? traceNow() : 0;
-  cp.execFile(herdr, scoped(argv), options, (err, stdout, stderr) => {
-    // Only the subcommand: later arguments can carry the owner's text.
-    if (tracing) traceSpan(`herdr ${argv.slice(0, 2).join(' ')}`, 'ipc', ts, { ok: !err });
-    if (err) { sessionReady = false; out({ t: 'status', state: 'Herdr session check required', at: Date.now() }); }
-    cb(err, stdout, stderr);
-  });
-}
-// Any failed call (another pass's timeout or refusal) marks the server unchecked; an action rechecks it first, as
-// herdrCall does, instead of failing on an earlier call's outcome.
-const herdrRun = async (argv, timeout = 15000) => {
-  if (!sessionReady) await checkSession();
-  return new Promise((resolve) =>
-    runHerdr(argv, { timeout, maxBuffer: 32 << 20 }, (err, stdout, stderr) => resolve({ err, stdout, stderr })));
-};
-async function herdrResult(argv, timeout) {
-  const { err, stdout } = await herdrRun(argv, timeout);
-  if (err) return null;
-  try { return JSON.parse(stdout).result; } catch { return null; }
-}
-
-// One Herdr request read as its JSON envelope: the value is `result` (or the object itself), a refusal is
-// `error {code,message}`, and a nonzero status without a structured refusal is a failure.
-// Returns { value } | { error: { code, message }, timedOut? }.
-// A failed call marks the server unchecked, so each call rechecks it first (a refusal is not an outage).
-async function herdrCall(argv, timeout = 15000) {
-  if (!sessionReady && !await checkSession()) return { error: { code: 'herdr_unavailable', message: `Herdr session ${herdrSession} not running` } };
-  const { err, stdout, stderr } = await herdrRun(argv, timeout);
-  if (err && (err.killed || err.signal) && !String(stdout || '').trim())
-    return { error: { code: 'herdr_timeout', message: `herdr ${argv.slice(0, 2).join(' ')} gave no answer in ${timeout} ms` }, timedOut: true };
-  let env;
-  try { env = JSON.parse(String(stdout || '').trim() ? stdout : stderr); } catch {}
-  if (env && typeof env === 'object' && !Array.isArray(env) && env.error) {
-    const code = typeof env.error.code === 'string' ? env.error.code : 'herdr_error';
-    const message = typeof env.error.message === 'string' ? env.error.message : 'Herdr refused the request';
-    return { error: { code, message } };
+  try {
+    return { value: await carrier[method](...args) };
+  } catch (e) {
+    const code = CARRIER_CODES[e?.code] ?? 'carrier_failed';
+    if (code === 'carrier_unavailable') { carrierReady = false; out({ t: 'status', state: 'carrier check required', at: Date.now() }); }
+    return { error: { code, message: String(e?.message || e).slice(0, 500) } };
+  } finally {
+    // Only the method: arguments can carry the owner's text.
+    if (tracing) traceSpan(`carrier ${method}`, 'ipc', ts);
   }
-  if (err) return { error: { code: 'herdr_failed', message: errText(err, stdout, stderr) } };
-  const value = env && typeof env === 'object' && !Array.isArray(env) ? (env.result ?? env) : null;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: { code: 'herdr_malformed', message: `herdr ${argv.slice(0, 2).join(' ')} returned no JSON object` } };
-  return { value };
 }
 
+// Program status (OSC 7501) per target, kept current by the carrier's event stream; a `resync` (after every
+// (re)subscribe) drops it, and a full refresh runs every statusRefreshMs anyway, so a missed event heals.
+const statusRefreshMs = cfg.statusRefreshMs ?? 10_000;
+const statusCache = new Map(); // target -> ProgramStatus | null
+const resumeCache = new Map(); // target -> ResumeRecord | null
+const statusWaiters = new Set(); // wake-ups for waitStatus
+let statusFreshAt = 0, soon = null;
+function rediscoverSoon() { soon ||= setTimeout(() => { soon = null; rediscover(); }, 100); }
+function onCarrierEvent(ev) {
+  if (!ev || typeof ev !== 'object') return;
+  if (ev.type === 'resync') { statusCache.clear(); resumeCache.clear(); statusFreshAt = 0; rediscoverSoon(); }
+  else if (ev.type === 'program_status') { statusCache.set(ev.target, ev.status ?? null); resumeCache.delete(ev.target); rediscoverSoon(); }
+  else if (ev.type === 'process') resumeCache.delete(ev.target);
+  else {
+    if (ev.target) { statusCache.delete(ev.target); resumeCache.delete(ev.target); }
+    rediscoverSoon();
+  }
+  for (const w of statusWaiters) w();
+}
+function subscribe() {
+  try { unsubscribe = carrier.events(onCarrierEvent, (s) => { stream = s; }); } catch (e) {
+    process.stderr.write(`remote-agent carrier events: ${String(e?.message || e).slice(0, 200)}\n`);
+  }
+}
+/** The program status of each target, from the cache; reads the ones it lacks (all of them when the cache is old). */
+async function refreshStatuses(targets) {
+  const full = stream !== 'connected' || Date.now() - statusFreshAt > statusRefreshMs;
+  const read = full ? targets : targets.filter((t) => !statusCache.has(t));
+  await Promise.all(read.map(async (t) => {
+    const r = await carrierCall('programStatus', t);
+    if (!r.error) statusCache.set(t, r.value ?? null);
+  }));
+  if (full) { statusFreshAt = Date.now(); for (const t of statusCache.keys()) if (!targets.includes(t)) statusCache.delete(t); }
+}
+/** The resume record of a target (OSC 7577), cached until its status or process changes. */
+async function resumeOf(target) {
+  if (resumeCache.has(target)) return resumeCache.get(target);
+  const r = await carrierCall('resume', target);
+  if (r.error) return null;
+  resumeCache.set(target, r.value ?? null);
+  return r.value ?? null;
+}
+/** Waits until `pred(programStatus(target))`, woken by carrier events and at most every 500 ms. Null on timeout. */
+async function waitStatus(target, pred, ms) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const r = await carrierCall('programStatus', target);
+    if (!r.error) { statusCache.set(target, r.value ?? null); if (pred(r.value ?? null)) return r.value; }
+    const left = until - Date.now();
+    if (left <= 0) return null;
+    await new Promise((resolve) => {
+      const wake = () => { statusWaiters.delete(wake); clearTimeout(timer); resolve(); };
+      const timer = setTimeout(wake, Math.min(500, left));
+      statusWaiters.add(wake);
+    });
+  }
+}
+
+// Carrier target ids compare without a kind prefix: Pi reports its own target from its environment (REX_BLOCK), which
+// may omit the `block:` prefix the carrier's ids carry.
+const targetKey = (id) => String(id ?? '').replace(/^[a-z]+:/, '');
+const sameTarget = (a, b) => !!a && !!b && targetKey(a) === targetKey(b);
+/**
+ * Whether a target a Pi reports (CarrierTarget.server: the REX_SERVER its process saw) is on the server this agent
+ * reaches (identity().server), through the seam's sameServer, never ===. A side that is unknown, or not an address
+ * (a host label), proves nothing and counts as the same server: the target check at use time still applies.
+ */
+const ADDRESS_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|\/)/i;
+function onServer(reported, mine = carrierId?.server) {
+  if (typeof reported !== 'string' || typeof mine !== 'string' || !ADDRESS_RE.test(reported) || !ADDRESS_RE.test(mine)) return true;
+  return typeof seam?.sameServer === 'function' ? seam.sameServer(reported, mine) : reported === mine;
+}
+/** The carrier targets a live control says its Pi runs in (pi-hc-control carrierTargets, plan D1), for this carrier. */
+function controlTargets(r) {
+  const kind = carrierId?.carrier;
+  const all = [...(Array.isArray(r?.value?.carrierTargets) ? r.value.carrierTargets : []), ...(Array.isArray(r?.descriptor?.carrierTargets) ? r.descriptor.carrierTargets : [])];
+  return all.filter((t) => t && typeof t.target === 'string' && (!kind || t.carrier === kind) && onServer(t.server)).map((t) => t.target);
+}
+/**
+ * The Session a resume record names (`pi --session <uuid | file>`), or null. The record's command is an argv (a
+ * string from older carriers); it can hold secrets, so only the Session reference leaves this function.
+ */
+function resumeRef(rec) {
+  const cmd = rec?.command;
+  if (Array.isArray(cmd)) {
+    for (let i = 0; i < cmd.length; i++) {
+      const a = String(cmd[i]);
+      if (a === '--session' && typeof cmd[i + 1] === 'string' && cmd[i + 1]) return cmd[i + 1];
+      if (a.startsWith('--session=') && a.length > 10) return a.slice(10);
+    }
+    return null;
+  }
+  const m = /(?:^|\s)--session(?:=|\s+)(['"]?)([^'"\s]+)\1/.exec(String(cmd ?? ''));
+  return m ? m[2] : null;
+}
 // ---- Session byte shipping ----
+// One Session file, one path. Sources can name a file through a symlinked directory (an agent-dir overlay that links
+// `sessions`): paths are compared by realpath, and every path takes the spelling this agent saw first for its file,
+// so the file is copied once and its pane, control and Team membership join one copy.
+const spellings = new Map(); // realpath -> the first path seen for that file
+const aliases = new Map(); // a copied path that names another copied path's file -> that path
+// The realpath of the nearest existing ancestor, joined with the rest: Pi writes the file only with the first message,
+// and a copied file can outlive its directory.
+function realOf(abs) {
+  for (let dir = abs, rest = ''; ; rest = path.join(path.basename(dir), rest), dir = path.dirname(dir)) {
+    try { return path.join(fs.realpathSync.native(dir), rest); } catch {}
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+function sessionPath(p) {
+  const abs = path.resolve(p);
+  const real = realOf(abs);
+  if (real === null) return abs;
+  const first = spellings.get(real);
+  if (first !== undefined) return first;
+  spellings.set(real, abs);
+  return abs;
+}
 function track(p, live = false) {
+  p = sessionPath(p);
   if (tracked.has(p)) return;
   let size = 0;
   try {
@@ -386,16 +501,16 @@ function controlRequest(socketPath, req, timeoutMs) {
 }
 let controlSeq = 0;
 
-function readDescriptors() {
+function readDescriptors(dir = controlDir) {
   let files = [];
-  try { files = fs.readdirSync(controlDir).filter((f) => f.endsWith('.json')); } catch { return []; }
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')); } catch { return []; }
   const list = [];
   for (const f of files) {
     try {
-      const d = JSON.parse(fs.readFileSync(path.join(controlDir, f), 'utf8'));
+      const d = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
       if (!/^hc-control\/\d+$/.test(d?.schema) || typeof d.sessionFile !== 'string' || typeof d.nonce !== 'string') continue;
-      d.socket = typeof d.socket === 'string' ? d.socket : path.join(controlDir, `${d.sessionId}.sock`);
-      d.sessionFile = path.resolve(d.sessionFile);
+      d.socket = typeof d.socket === 'string' ? d.socket : path.join(dir, `${d.sessionId}.sock`);
+      d.sessionFile = sessionPath(d.sessionFile);
       list.push(d);
     } catch {}
   }
@@ -411,7 +526,7 @@ async function probe(d) {
   try {
     const r = await controlRequest(d.socket, { id: `s${++controlSeq}`, op: 'status', ...(cfg.controlStamp ? { expect: cfg.controlStamp } : {}) }, controlStatusMs);
     const v = r?.ok ? r.value : null;
-    if (!v || v.nonce !== d.nonce || path.resolve(v.sessionFile || '') !== d.sessionFile) return null;
+    if (!v || v.nonce !== d.nonce || !v.sessionFile || sessionPath(v.sessionFile) !== d.sessionFile) return null;
     // A new control endpoint (a restart or /reload) can serve other commands: forget the old list.
     if (seenCommands.get(d.sessionFile)?.nonce !== d.nonce) seenCommands.delete(d.sessionFile);
     return { descriptor: d, value: v };
@@ -495,7 +610,7 @@ function submissionView(s) {
 }
 
 // ---- discovery: agents and layout ----
-// Session files under <agentDir>/sessions/** modified within recentMs: Sessions run outside Herdr appear too.
+// Session files under <agentDir>/sessions/** modified within recentMs: Sessions run outside the carrier appear too.
 // Stat only; a file's bytes are read when it is new or has grown (track/pump), its header once (sessionIdOf).
 const recentMs = cfg.recentMs ?? 4 * 86_400_000;
 function recentSessionFiles() {
@@ -508,7 +623,7 @@ function recentSessionFiles() {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) { if (depth < 4) walk(p, depth + 1); continue; }
       if (!e.isFile() || !e.name.endsWith('.jsonl')) continue;
-      try { if (fs.statSync(p).mtimeMs > cutoff) found.push(p); } catch {}
+      try { if (fs.statSync(p).mtimeMs > cutoff) found.push(sessionPath(p)); } catch {}
     }
   };
   walk(path.join(agentDir, 'sessions'), 0);
@@ -518,82 +633,110 @@ function blankAgent(session, extra) {
   return { session, pane: null, workspace: null, tab: null, name: null, title: null, cwd: null, status: 'unknown', focused: false, ...extra };
 }
 
-// Herdr's own order: workspaces and tabs in list order; panes in agent-list order within a tab.
-// keptLabels: workspace labels from the last listed pass, used only when `workspace list` failed this pass.
-function buildLayout(workspaces, tabs, agents, keptLabels) {
-  const wsById = new Map();
-  const layout = { workspaces: [] };
-  const ws = (id, label = keptLabels?.get(id) ?? null) => {
-    if (!wsById.has(id)) { const w = { id, label, tabs: [], tabById: new Map() }; wsById.set(id, w); layout.workspaces.push(w); }
-    return wsById.get(id);
+// The Session file a resume record names: an absolute path as is, a Session id by the file header. Pi names its files
+// `<time>_<id>.jsonl`, so an id outside the recent files is found by name; a miss is remembered until the next pass.
+const fileById = new Map(); // Session id -> file
+function sessionFileFor(ref) {
+  if (!ref) return null;
+  if (path.isAbsolute(ref)) return sessionPath(ref);
+  if (fileById.has(ref)) return fileById.get(ref);
+  let found = null;
+  const walk = (dir, depth) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (found) return;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (depth < 4) walk(p, depth + 1); }
+      else if (e.isFile() && e.name.endsWith(`${ref}.jsonl`) && sessionIdOf(p) === ref) found = p;
+    }
   };
-  const tab = (w, id, label = null) => {
-    if (!w.tabById.has(id)) { const t = { id, label, panes: [] }; w.tabById.set(id, t); w.tabs.push(t); }
-    return w.tabById.get(id);
-  };
-  for (const w of workspaces || []) if (w?.workspace_id) ws(w.workspace_id, w.label ?? null);
-  for (const t of tabs || []) {
-    if (!t?.tab_id) continue;
-    const wid = t.workspace_id || (t.tab_id.includes(':') ? t.tab_id.slice(0, t.tab_id.indexOf(':')) : null);
-    if (wid) tab(ws(wid), t.tab_id, t.label ?? null);
-  }
-  for (const a of agents) {
-    if (!a.pane || !a.workspace || !a.tab) continue;
-    const t = tab(ws(a.workspace), a.tab);
-    if (!t.panes.includes(a.pane)) t.panes.push(a.pane);
-  }
-  for (const w of layout.workspaces) delete w.tabById;
-  return layout;
+  walk(path.join(agentDir, 'sessions'), 0);
+  if (found) found = sessionPath(found);
+  fileById.set(ref, found);
+  return found;
+}
+/**
+ * A target's activity. Pi's own status (OSC 7501) wins when it shows a dialog, which the control cannot see; else the
+ * control's activity (pi-hc-control `activity`, or `idle` from older builds); else the 7501 state alone.
+ */
+function activityOf(status, r) {
+  if (status?.app === 'pi' && status.state === 'blocked') return 'blocked';
+  const a = r?.value?.activity?.state;
+  if (typeof a === 'string') return a;
+  if (r?.value) return r.value.idle ? 'idle' : 'working';
+  // 7501 `done` (a turn ended) and `error` are idle Pis to the hub.
+  return status?.app === 'pi' ? (status.state === 'done' || status.state === 'error' ? 'idle' : status.state) : 'unknown';
 }
 
 let lastAgents = [];
-// A failed `workspace list` keeps these labels, so one slow call does not publish null labels.
-let workspaceLabels = new Map();
 let discovering = false, discoverAgain = false;
-// After a spawn or close: list again now (or right after the running pass) so the hub sees the change quickly.
+// After a spawn, a close or a carrier event: list again now (or right after the running pass) so the hub sees it.
 function rediscover() { if (discovering) discoverAgain = true; else discover(); }
+/**
+ * One pass: the carrier's layout, each target's program status, and the live controls. A target is a Pi target when a
+ * live control names it (plan D1, first source) or its program reports app=pi (OSC 7501, second source). The Session
+ * of a target comes from that control, else from its resume record (OSC 7577; Pi reports it after its first message).
+ * Layout on the wire: groups as workspaces, windows as tabs, Pi targets as panes, in the carrier's order.
+ */
 async function discover() {
   if (discovering) return;
   discovering = true; discoverAgain = false;
   const ts = tracing ? traceNow() : 0;
   try {
-    const live = await checkSession();
-    let agents = [], panes, layout = { workspaces: [] }, source = herdr ? 'herdr' : 'mtime';
-    if (live) {
-      const workspaces = (await herdrResult(['workspace', 'list'], 3000))?.workspaces;
-      const tabs = (await herdrResult(['tab', 'list'], 3000))?.tabs;
-      const list = (await herdrResult(['agent', 'list'], 5000))?.agents;
-      if (Array.isArray(list)) {
-        // Every pane Herdr lists, with or without a Session file: a new Pi agent has none until its first message.
-        panes = list.filter((a) => a?.pane_id).map((a) => ({ pane: a.pane_id, workspace: a.workspace_id, tab: a.tab_id, name: a.name ?? null, status: a.agent_status ?? null }));
-        agents = list.filter((a) => a.agent_session?.kind === 'path').map((a) => ({
-          session: a.agent_session.value,
-          pane: a.pane_id, workspace: a.workspace_id, tab: a.tab_id,
-          name: a.name, title: a.terminal_title_stripped, cwd: a.cwd,
-          status: a.agent_status, focused: a.focused, tokens: a.tokens || {},
-          source: 'herdr', pi: a.agent === 'pi' && a.agent_session.agent === 'pi',
-        }));
-      }
-      const listed = Array.isArray(workspaces);
-      if (listed) workspaceLabels = new Map(workspaces.filter((w) => w?.workspace_id).map((w) => [w.workspace_id, w.label ?? null]));
-      layout = buildLayout(workspaces, tabs, agents, listed ? undefined : workspaceLabels);
-    }
-    // Control: attach live state; a live Session Herdr does not list still counts (pane null).
+    const live = await checkCarrier();
+    let agents = [], panes, layout = { workspaces: [] };
+    const source = carrier ? 'carrier' : 'mtime';
     const controls = await liveControls();
+    fileById.clear();
+    for (const [file, r] of controls) if (r.value?.sessionId) fileById.set(r.value.sessionId, file);
+    const listedLayout = live ? await carrierCall('layout') : null;
+    // A failed layout read is no evidence that targets closed: this pass sends nothing, and the last list stands.
+    if (listedLayout && (listedLayout.error || !Array.isArray(listedLayout.value))) {
+      out({ t: 'status', state: `carrier layout failed: ${listedLayout.error?.message ?? 'not a list'}`.slice(0, 240), at: Date.now() });
+      return;
+    }
+    if (listedLayout) {
+      const groups = listedLayout.value;
+      const where = new Map(); // target -> { workspace, tab, name }
+      for (const g of groups) for (const w of g.windows || []) for (const t of w.targets || []) where.set(t.id, { workspace: g.id, tab: w.id, name: t.label ?? null });
+      await refreshStatuses([...where.keys()]);
+      const byControl = new Map(); // target -> Session file
+      for (const [file, r] of controls) for (const t of controlTargets(r)) for (const id of where.keys()) if (sameTarget(t, id)) byControl.set(id, file);
+      panes = [];
+      const piTargets = new Set();
+      for (const [id, w] of where) {
+        const status = statusCache.get(id) ?? null;
+        let file = byControl.get(id);
+        if (!file && status?.app !== 'pi') continue;
+        piTargets.add(id);
+        file ??= sessionFileFor(resumeRef(await resumeOf(id)));
+        panes.push({ pane: id, workspace: w.workspace, tab: w.tab, name: w.name, status: status?.state ?? null });
+        if (file) agents.push({
+          session: file, pane: id, workspace: w.workspace, tab: w.tab, name: w.name, title: null, cwd: null,
+          status: activityOf(status, controls.get(file)), focused: false, tokens: {}, source: 'carrier', pi: true,
+        });
+      }
+      layout = { workspaces: groups.map((g) => ({ id: g.id, label: g.label ?? null, tabs: (g.windows || []).map((w) => ({
+        id: w.id, label: w.label ?? null, panes: (w.targets || []).map((t) => t.id).filter((t) => piTargets.has(t)),
+      })) })) };
+    }
+    // Control: attach live state; a live Session no target shows still counts (pane null).
     const seen = new Set();
     for (const a of agents) {
-      const r = controls.get(path.resolve(a.session));
+      a.session = sessionPath(a.session);
+      const r = controls.get(a.session);
       a.control = controlView(r);
       if (r) { seen.add(r.descriptor.sessionFile); Object.assign(a, startedOf(r)); }
     }
     for (const [file, r] of controls) {
       if (seen.has(file)) continue;
       // Pi writes the file only with the first message; the descriptor alone makes the Session present until then.
-      agents.push(blankAgent(file, { status: r.value ? (r.value.idle ? 'idle' : 'working') : 'unknown', source: 'control', control: controlView(r), ...startedOf(r) }));
+      agents.push(blankAgent(file, { status: activityOf(null, r), source: 'control', control: controlView(r), ...startedOf(r) }));
     }
-    // Recent files no pane or control socket shows: copied and listed, with no pane and no live state.
-    const listed = new Set(agents.map((a) => path.resolve(a.session)));
-    for (const file of recentSessionFiles()) if (!listed.has(path.resolve(file))) agents.push(blankAgent(file, { source: 'recent', control: null }));
+    // Recent files no target or control socket shows: copied and listed, with no pane and no live state.
+    const listed = new Set(agents.map((a) => a.session));
+    for (const file of recentSessionFiles()) if (!listed.has(file)) agents.push(blankAgent(file, { source: 'recent', control: null }));
     for (const a of agents) {
       track(a.session, !!(a.pane || a.control?.live));
       const id = a.control ? controls.get(path.resolve(a.session))?.value?.sessionId : undefined;
@@ -634,33 +777,69 @@ const refusalOf = (rep, r, op) => rep.error?.code === 'unknown_op'
   ? { code: 'version_skew', message: `pi-hc-control lacks the ${op} op`, protocol: r.descriptor.schema, unknownOp: op }
   : rep.error || { code: 'control_error', message: 'control refused' };
 
-// Exact pane<->Session binding on the named Herdr server. Never inferred from a pane ID alone.
+/**
+ * Exact target<->Session binding, proven at use time (plan D1), never inferred from a target id alone: a live control
+ * of this Session names the target, or the target's program reports app=pi and its resume record names this Session.
+ * Returns { pane, status, control? } | { error: [code, message] }.
+ */
+async function bindingOf(file, pane) {
+  // A target a Pi once reported may be gone, or run something else now: that is an identity break, never a transient.
+  const t = await carrierCall('target', pane);
+  if (t.error) return { error: t.error.code === 'not_found' ? ['binding_changed', 'the pane is gone'] : [t.error.code, t.error.message] };
+  if (!t.value?.exists) return { error: ['binding_changed', 'the pane is gone'] };
+  const st = await carrierCall('programStatus', pane);
+  if (st.error) return { error: st.error.code === 'not_found' ? ['binding_changed', 'the pane is gone'] : [st.error.code, st.error.message] };
+  // Null is unknown (Pi has not reported itself yet), not "no Pi"; another app is a break.
+  const status = st.value ?? null;
+  if (status && status.app !== 'pi') return { error: ['binding_changed', 'the pane runs another program'] };
+  for (const d of readDescriptors()) {
+    if (d.sessionFile !== file || d.state === 'reloading') continue;
+    const r = await probe(d);
+    if (!r?.value || !controlTargets(r).some((t) => sameTarget(t, pane))) continue;
+    if (status?.app === 'pi') return { pane, status, control: r };
+    // No program status: the control's Pi must be the pane's foreground process.
+    const pr = await carrierCall('process', pane);
+    if (!pr.error && Number.isInteger(d.pid) && pr.value?.foreground?.pid === d.pid) return { pane, status, control: r };
+  }
+  if (status?.app === 'pi') {
+    resumeCache.delete(pane);
+    const rec = await resumeOf(pane);
+    if (sessionFileFor(resumeRef(rec)) === file && await recordOwnsPane(rec, pane)) return { pane, status };
+  }
+  return { error: ['binding_changed', 'pane Session binding changed'] };
+}
+/**
+ * A resume record proves a binding only while its owner is the pane's foreground process: an exited Pi leaves its
+ * record behind, and a new Pi in the same block has not written one yet. Fails closed without the seam's check.
+ */
+async function recordOwnsPane(rec, pane) {
+  if (!rec || typeof seam?.resumeOwnsForeground !== 'function') return false;
+  const pr = await carrierCall('process', pane);
+  return !pr.error && seam.resumeOwnsForeground(rec, pr.value);
+}
 async function boundPane(msg) {
-  if (!herdr) return { error: ['no_route', 'no live control socket and herdr not found on this host'] };
-  const pane = msg.pane || lastAgents.find((a) => a.session === msg.session && a.pane)?.pane;
-  if (!pane) return { error: ['no_route', 'no live control socket and no Herdr pane for this Session'] };
-  if (!await checkSession()) return { error: ['herdr_unavailable', `Herdr session ${herdrSession} not running`] };
-  const { err, stdout } = await herdrRun(['agent', 'get', pane], 5000);
-  let a;
-  try { a = JSON.parse(stdout).result.agent; } catch {}
-  if (err || a?.agent_session?.kind !== 'path' || a.agent_session.value !== msg.session)
-    return { error: ['binding_changed', 'pane Session binding changed'] };
-  return { pane, agent: a };
+  if (!carrier) return { error: ['no_route', 'no live control socket and no terminal carrier on this host'] };
+  const file = path.resolve(msg.session);
+  const pane = msg.pane || lastAgents.find((a) => path.resolve(a.session) === file && a.pane)?.pane;
+  if (!pane) return { error: ['no_route', 'no live control socket and no pane for this Session'] };
+  return bindingOf(file, pane);
 }
 // A Session that has no file yet (Pi writes it with the first message) cannot be bound by path. Its pane can: the
-// ledger says this agent made the pane for `expectSession`, and Herdr must not show another Session there.
+// ledger says this agent made the pane for `expectSession`, and the pane must not report another Session.
 async function spawnedBinding(msg) {
   if (!msg.pane || !spawnedPane(msg.expectSession, msg.pane)) return { error: ['no_route', 'no Session file and no pane made for this Session'] };
-  if (!herdr) return { error: ['no_route', 'herdr not found on this host'] };
-  if (!await checkSession()) return { error: ['herdr_unavailable', `Herdr session ${herdrSession} not running`] };
-  const { err, stdout } = await herdrRun(['agent', 'get', msg.pane], 5000);
-  let a;
-  try { a = JSON.parse(stdout).result.agent; } catch {}
-  if (err || !a) return { error: ['binding_changed', 'the pane is gone'] };
-  if (a.agent_session?.kind === 'path' && sessionIdOf(a.agent_session.value) !== msg.expectSession) return { error: ['binding_changed', 'pane Session binding changed'] };
-  return { pane: msg.pane, agent: a };
+  if (!carrier) return { error: ['no_route', 'no terminal carrier on this host'] };
+  const t = await carrierCall('target', msg.pane);
+  if (t.error) return { error: [t.error.code, t.error.message] };
+  if (!t.value?.exists) return { error: ['binding_changed', 'the pane is gone'] };
+  const st = await carrierCall('programStatus', msg.pane);
+  resumeCache.delete(msg.pane);
+  // A record its owner does not hold any more names an exited Pi: it says nothing about this pane now.
+  const rec = await resumeOf(msg.pane);
+  const ref = await recordOwnsPane(rec, msg.pane) ? resumeRef(rec) : null;
+  if (ref && ref !== msg.expectSession && sessionIdOf(sessionFileFor(ref) ?? '') !== msg.expectSession) return { error: ['binding_changed', 'pane Session binding changed'] };
+  return { pane: msg.pane, status: st.value ?? null };
 }
-const fill = (argv, vars) => argv.map((x) => x.replace(/\{(pane|text)\}/g, (_, k) => vars[k]));
 
 async function viaControl(msg, req, r) {
   r ??= await liveControlFor(msg.session, msg.holdMs);
@@ -691,7 +870,9 @@ async function sendViaControl(msg, req, r) {
 async function viaCommandControl(msg, req, typed) {
   const r = msg.session ? await liveControlFor(msg.session, msg.holdMs) : null;
   if (!r && typed) return commandKeys(msg, typed);
-  if (!r) return fail(msg, 'control', 'no_control', 'This Session has no live control socket, so AmPi cannot run slash commands; use the Pi pane');
+  if (!r) return fail(msg, 'control', 'no_control', req.op === 'commands'
+    ? 'This Session has no live control socket, so AmPi cannot list slash commands; Enter types a command into the Pi pane'
+    : 'This Session has no live control socket, so AmPi cannot run slash commands; use the Pi pane');
   if (r.refused) return fail(msg, 'control', r.refused.code, r.refused.message);
   try { await commandViaControl(msg, req, r); } finally { r.release?.(); }
 }
@@ -736,7 +917,7 @@ function commandKeys(msg, typed) {
  * empty editor leaves one blank line between them. The bottom border is the last border on the screen and is a pure
  * rule. While Pi works, the top border holds its status (`── ⠋ Working… ───`). A scroll label (`↑ 2 more`) means
  * hidden lines. Any other shape counts as not empty. Derived from pi-tui and pi-coding-agent CustomEditor source,
- * not from a recorded Herdr screen: provisional.
+ * not from a recorded carrier screen: provisional.
  */
 function editorEmpty(stdout) {
   let text = stdout;
@@ -774,30 +955,25 @@ async function submit(msg) {
 /**
  * The one keys path: types `text` into the Session's bound pane. Enter starts or steers a turn; a follow-up while
  * busy queues it. Pi's editor sends its whole text on Enter, and runs it as a command when it starts with `/`. So the
- * keys go only into an editor the pane shows empty, and slash text goes only as a `command`: keys cannot send it as
- * a message. The owner can type into the pane between the read and the keys; nothing here can close that window.
+ * keys go only into an editor the pane shows empty (Pi's alternate-screen page, read through the carrier), and slash
+ * text goes only as a `command`: keys cannot send it as a message. The owner can type into the pane between the read
+ * and the keys; nothing here can close that window.
  */
 async function viaKeys(msg, text, deliverAs, ack, command = false) {
   if (!command && text.trim().startsWith('/')) return fail(msg, 'keys', 'needs_control', MESSAGE_NEEDS_CONTROL);
   const b = msg.session ? await boundPane(msg) : await spawnedBinding(msg);
   if (b.error) return fail(msg, 'keys', ...b.error);
-  // A blocked agent shows a dialog; typed text would answer it instead of reaching the editor.
-  if (b.agent.agent_status === 'blocked') return fail(msg, 'keys', 'agent_blocked', 'agent is waiting on a dialog in its pane');
-  const screen = await herdrRun(['agent', 'read', b.pane, '--source', 'visible']);
-  if (screen.err) return fail(msg, 'keys', 'keys_failed', errText(screen.err, screen.stdout, screen.stderr));
-  if (!editorEmpty(screen.stdout)) return fail(msg, 'keys', 'editor_not_empty', "The Pi pane's input box is not empty, or AmPi cannot read it; clear it in the Pi pane or send from there");
+  // A blocked Pi shows a dialog; typed text would answer it instead of reaching the editor.
+  if (b.status?.state === 'blocked') return fail(msg, 'keys', 'agent_blocked', 'agent is waiting on a dialog in its pane');
+  const screen = await carrierCall('screen', b.pane);
+  if (screen.error) return fail(msg, 'keys', 'keys_failed', `${screen.error.code}: ${screen.error.message}`);
+  if (!screen.value?.alternate || !editorEmpty(screen.value.text)) return fail(msg, 'keys', 'editor_not_empty', "The Pi pane's input box is not empty, or AmPi cannot read it; clear it in the Pi pane or send from there");
   if (command) forceUntil.set(b.pane, Date.now() + 15000);
-  const busy = b.agent.agent_status === 'working';
-  let r;
-  if (deliverAs === 'followUp' && busy) {
-    // Type into the editor (appending to any draft), then queue it as a follow-up.
-    r = await herdrRun(fill(keys.typeArgv, { pane: b.pane, text }));
-    if (!r.err) r = await herdrRun(['agent', 'send-keys', b.pane, ...keys.followUp]);
-  } else {
-    // Steer while busy, or start a turn while idle: Herdr types the text and presses Enter.
-    r = await herdrRun(['agent', 'prompt', b.pane, text]);
-  }
-  if (r.err) return fail(msg, 'keys', 'keys_failed', errText(r.err, r.stdout, r.stderr));
+  const busy = b.status?.state === 'working';
+  // Type into the editor, then queue it as a follow-up while busy; otherwise Enter steers or starts a turn.
+  let r = await carrierCall('type', b.pane, text);
+  if (!r.error) r = await carrierCall('keys', b.pane, deliverAs === 'followUp' && busy ? keys.followUp : ['enter']);
+  if (r.error) return fail(msg, 'keys', 'keys_failed', `${r.error.code}: ${r.error.message}`);
   ackOf(msg, 'keys', { ok: true, ...ack });
 }
 
@@ -809,9 +985,9 @@ async function abort(msg) {
   const b = await boundPane(msg);
   if (b.error) return fail(msg, 'keys', ...b.error);
   // Esc in an idle Pi editor acts on the draft or opens navigation; nothing to interrupt, so send nothing.
-  if (b.agent.agent_status !== 'working' && b.agent.agent_status !== 'blocked') return ackOf(msg, 'keys', { ok: true, evidence: 'idle' });
-  const r = await herdrRun(['agent', 'send-keys', b.pane, ...keys.interrupt]);
-  if (r.err) return fail(msg, 'keys', 'keys_failed', errText(r.err, r.stdout, r.stderr));
+  if (b.status?.state !== 'working' && b.status?.state !== 'blocked') return ackOf(msg, 'keys', { ok: true, evidence: 'idle' });
+  const r = await carrierCall('keys', b.pane, keys.interrupt);
+  if (r.error) return fail(msg, 'keys', 'keys_failed', `${r.error.code}: ${r.error.message}`);
   ackOf(msg, 'keys', { ok: true, evidence: 'sent' });
 }
 
@@ -822,23 +998,14 @@ async function screen(msg) {
   liveTail();
   ackOf(msg, 'keys', { ok: true });
 }
-
-// ---- Herdr control: create and close Pi agents (contract section 5). Herdr owns panes; we only ask. ----
-// Herdr names are lowercase identifiers of at most 32 characters.
-function herdrName(name) {
-  const n = String(name || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 32);
-  return n || `pi-${Math.random().toString(36).slice(2, 8)}`;
-}
-const paneIdOf = (o) => (o && typeof o === 'object' && typeof o.pane_id === 'string' && o.pane_id) ? o.pane_id : null;
-// Refusals Herdr gives before it types anything into the pane (Herdr 0.9.5 `agent.start`, src/app/agents.rs); every
-// other failure after the pane exists proves nothing. `pane_not_found` and `invalid_params` are older Herdr codes.
-const START_REFUSALS = ['herdr_unavailable', 'agent_pane_busy', 'agent_name_taken', 'agent_pane_not_found', 'agent_pane_unavailable',
-  'invalid_agent_name', 'invalid_agent_argument', 'invalid_agent_timeout', 'agent_start_input_failed', 'unsupported_agent_kind',
-  'pane_not_found', 'invalid_params'];
+// ---- Carrier targets: create and close Pi agents (contract section 5). The carrier owns targets; we only ask. ----
+const targetLabel = (name) => String(name || '').trim().replace(/[\u0000-\u001f]+/g, ' ').slice(0, 64) || `pi-${Math.random().toString(36).slice(2, 8)}`;
+// Carrier refusals given before anything ran in the target; every other failure after the target exists proves nothing.
+const START_REFUSALS = ['no_route', 'not_found', 'busy', 'refused'];
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 
-// Spawn ledger: one file per requestId, claimed atomically before the split and updated before each later Herdr
-// step, so a repeated or concurrent request never splits twice.
+// Spawn ledger: one file per requestId, claimed atomically before the create and updated before each later carrier
+// step, so a repeated or concurrent request never creates twice.
 const spawnDir = path.join(controlDir, 'spawns');
 const ledgerFile = (requestId) => path.join(spawnDir, `${requestId}.json`);
 function readLedger(requestId) {
@@ -858,12 +1025,12 @@ function writeLedger(requestId, record) {
   fs.writeFileSync(tmp, JSON.stringify({ ...record, at: Date.now() }), { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
-// The answer an existing ledger gives; nothing in Herdr runs again.
+// The answer an existing ledger gives; nothing in the carrier runs again.
 function ledgerAck(msg, l) {
   const base = { ...(l.pane ? { pane: l.pane } : {}), name: l.name, repeat: true };
-  if (l.state === 'refused') return ackOf(msg, 'herdr', { ok: false, ...base, error: l.error || { code: 'refused', message: 'Herdr refused the request' } });
-  if (!l.pane) return fail(msg, 'herdr', 'outcome_unknown', 'an earlier attempt with this requestId may have made a pane; check Herdr before trying again');
-  ackOf(msg, 'herdr', { ok: true, evidence: l.state === 'started' ? 'started' : 'unknown', ...base, ...(l.submitted ? { submitted: l.submitted } : {}) });
+  if (l.state === 'refused') return ackOf(msg, 'carrier', { ok: false, ...base, error: l.error || { code: 'refused', message: 'the carrier refused the request' } });
+  if (!l.pane) return fail(msg, 'carrier', 'outcome_unknown', 'an earlier attempt with this requestId may have made a pane; check the carrier before trying again');
+  ackOf(msg, 'carrier', { ok: true, evidence: l.state === 'started' ? 'started' : 'unknown', ...base, ...(l.submitted ? { submitted: l.submitted } : {}) });
 }
 // A pane this agent created for `sessionId`, per its ledger (the hub uses the Session id as the requestId).
 const spawnedPane = (sessionId, pane) => {
@@ -871,118 +1038,167 @@ const spawnedPane = (sessionId, pane) => {
   const l = readLedger(sessionId);
   return !!l && l.sessionId === sessionId && l.pane === pane;
 };
+/** `argv` as one shell command line: plain words as they are, others single-quoted. */
+const PLAIN_ARG = /^[A-Za-z0-9_./:@%+=,-]+$/;
+const shellLine = (argv) => argv.map((a) => PLAIN_ARG.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`).join(' ');
+// Rex starts each new block's shell through login(1): HOME is reset to the account's home, and a split inherits none
+// of the session's environment. So a new target gets this Host's Pi environment through create's env, and the start
+// line names a non-default agent dir itself (as PTB's rex adapter forwards its env). The carrier may store env values
+// in plain text: names or values that look like credentials are never forwarded.
+const loginHome = (() => { try { return os.userInfo().homedir || null; } catch { return null; } })();
+const customAgentDir = !loginHome || path.resolve(agentDir) !== path.join(loginHome, '.pi', 'agent');
+const FORWARDED_ENV = /^(?:PI_[A-Z0-9_]+|HTTPS?_PROXY|WSS_PROXY|ALL_PROXY|NO_PROXY|https?_proxy|wss_proxy|all_proxy|no_proxy)$/;
+const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|AUTH|CRED|COOKIE/i;
+function spawnEnv() {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env))
+    if (FORWARDED_ENV.test(k) && typeof v === 'string' && v && !v.includes('\0') && !SECRET_NAME.test(k) && !/:\/\/[^/\s]*@/.test(v)) env[k] = v;
+  delete env.PI_CODING_AGENT_DIR;
+  if (customAgentDir) env.PI_CODING_AGENT_DIR = path.resolve(agentDir);
+  if (process.env.HOME && loginHome && path.resolve(process.env.HOME) !== path.resolve(loginHome)) env.HOME = process.env.HOME;
+  if (process.env.ZDOTDIR) env.ZDOTDIR = process.env.ZDOTDIR;
+  return env;
+}
+/** The shell line that starts Pi: it does not depend on the shell's HOME for the agent dir. */
+const piLine = (args) => `${customAgentDir ? `PI_CODING_AGENT_DIR=${shellLine([path.resolve(agentDir)])} ` : ''}${shellLine(['pi', ...args])}`;
+const startCommand = (file) => piLine(['--session', file]);
+const piReady = (s) => s?.app === 'pi' && (s.state === 'idle' || s.state === 'done');
+
+/**
+ * Starts `pi <piArgs>` in `pane`'s shell (plan D3): waits up to `readyMs` until the shell owns the foreground (a new
+ * target's shell, or one whose Pi just exited), types the command line, then waits for Pi's own status (OSC 7501
+ * app=pi, idle) for agentStartMs. Returns {} when Pi reported ready | { error, ran } where `ran` says the line was typed.
+ */
+async function startInPane(pane, piArgs, readyMs) {
+  let owns = false;
+  for (const until = Date.now() + readyMs; ;) {
+    const p = await carrierCall('process', pane);
+    if (p.error) return { error: p.error, ran: false };
+    if ((owns = p.value?.shellOwnsForeground === true) || Date.now() >= until) break;
+    await sleep(200);
+  }
+  if (!owns) return { error: { code: 'busy', message: `the pane's shell did not own the terminal within ${Math.round(readyMs / 1000)} s` }, ran: false };
+  const run = await carrierCall('runLine', pane, piLine(piArgs));
+  if (run.error) return { error: run.error, ran: !START_REFUSALS.includes(run.error.code) };
+  const ready = await waitStatus(pane, piReady, agentStartMs);
+  return ready ? {} : { error: { code: 'not_ready', message: `Pi did not report itself ready in the pane within ${Math.round(agentStartMs / 1000)} s` }, ran: true };
+}
+
+/** A live control for the Session `sessionId` or the file `file`, waiting up to `ms` for it to appear. */
+async function controlForSession(sessionId, file, ms) {
+  let found = null;
+  await waitFor(async () => {
+    for (const d of readDescriptors()) {
+      if (d.state === 'reloading' || (file ? d.sessionFile !== path.resolve(file) : d.sessionId !== sessionId)) continue;
+      if ((found = await probe(d))?.value) return true;
+    }
+    found = null;
+    return false;
+  }, ms);
+  return found;
+}
 
 async function spawnAgent(msg) {
-  if (typeof msg.cwd !== 'string' || !msg.cwd) return fail(msg, 'herdr', 'bad_request', 'cwd required');
-  if (typeof msg.requestId !== 'string' || !ID_RE.test(msg.requestId)) return fail(msg, 'herdr', 'bad_request', 'requestId must be a UUID');
+  if (typeof msg.cwd !== 'string' || !msg.cwd) return fail(msg, 'carrier', 'bad_request', 'cwd required');
+  if (typeof msg.requestId !== 'string' || !ID_RE.test(msg.requestId)) return fail(msg, 'carrier', 'bad_request', 'requestId must be a UUID');
   // A new Session gets its id before Pi starts; a resume names the exact Session file (as PTB's exact resume does).
   const resume = msg.resume;
   if (resume !== undefined) {
-    if (typeof resume !== 'string' || !path.isAbsolute(resume) || !resume.endsWith('.jsonl') || !fs.existsSync(resume)) return fail(msg, 'herdr', 'bad_request', 'resume must be an existing Session file');
-  } else if (typeof msg.sessionId !== 'string' || !ID_RE.test(msg.sessionId)) return fail(msg, 'herdr', 'bad_request', 'sessionId must be a UUID');
-  if (msg.beside !== undefined && (typeof msg.beside !== 'string' || !msg.beside)) return fail(msg, 'herdr', 'bad_request', 'beside must be a pane id');
-  if (msg.prompt !== undefined && typeof msg.prompt !== 'string') return fail(msg, 'herdr', 'bad_request', 'prompt must be text');
+    if (typeof resume !== 'string' || !path.isAbsolute(resume) || !resume.endsWith('.jsonl') || !fs.existsSync(resume)) return fail(msg, 'carrier', 'bad_request', 'resume must be an existing Session file');
+  } else if (typeof msg.sessionId !== 'string' || !ID_RE.test(msg.sessionId)) return fail(msg, 'carrier', 'bad_request', 'sessionId must be a UUID');
+  if (msg.beside !== undefined && (typeof msg.beside !== 'string' || !msg.beside)) return fail(msg, 'carrier', 'bad_request', 'beside must be a pane id');
+  if (msg.prompt !== undefined && typeof msg.prompt !== 'string') return fail(msg, 'carrier', 'bad_request', 'prompt must be text');
   const direction = msg.direction === undefined ? 'right' : msg.direction;
-  if (direction !== 'right' && direction !== 'down') return fail(msg, 'herdr', 'bad_request', 'direction must be right or down');
+  if (direction !== 'right' && direction !== 'down') return fail(msg, 'carrier', 'bad_request', 'direction must be right or down');
   const { requestId, sessionId } = msg;
   const prior = readLedger(requestId);
   if (prior) return ledgerAck(msg, prior);
-  if (!herdr) return fail(msg, 'herdr', 'no_route', 'herdr not found on this host');
-  if (!await checkSession()) return fail(msg, 'herdr', 'herdr_unavailable', `Herdr session ${herdrSession} not running`);
-  const name = herdrName(msg.name);
+  // One live Pi per Session file: a resume makes nothing while any live process holds the file.
+  if (resume) {
+    const held = await heldRefusal(resume);
+    if (held) return fail(msg, 'carrier', ...held);
+  }
+  if (!carrier) return fail(msg, 'carrier', 'no_route', 'no terminal carrier on this host');
+  if (!await checkCarrier()) return fail(msg, 'carrier', 'carrier_unavailable', 'the terminal carrier on this host does not answer');
+  const name = targetLabel(msg.name);
   const record = { requestId, ...(resume ? { resume } : { sessionId }), name, cwd: msg.cwd };
   if (!claimLedger(requestId, { ...record, state: 'splitting' })) return ledgerAck(msg, readLedger(requestId) || { state: 'splitting' });
-  // A split that times out or answers without a pane may still have made one: the ledger stays `splitting`.
-  let pane, r;
-  if (msg.beside) {
-    r = await herdrCall(['pane', 'split', '--pane', msg.beside, '--direction', direction, '--cwd', msg.cwd, '--no-focus']);
-    pane = r.error ? null : paneIdOf(r.value.pane);
-  } else {
-    const label = typeof msg.label === 'string' && msg.label ? msg.label : path.basename(msg.cwd);
-    r = await herdrCall(['workspace', 'create', '--no-focus', '--cwd', msg.cwd, '--label', label]);
-    pane = r.error ? null : paneIdOf(r.value.root_pane);
-  }
+  // A create that fails ambiguously may still have made a target: the ledger stays `splitting`.
+  const groupLabel = typeof msg.label === 'string' && msg.label ? msg.label : path.basename(msg.cwd);
+  const r = await carrierCall('create', msg.beside
+    ? { beside: msg.beside, direction, cwd: msg.cwd, env: spawnEnv(), label: name, focus: false }
+    : { cwd: msg.cwd, env: spawnEnv(), label: groupLabel, focus: false });
+  const pane = r.error || typeof r.value !== 'string' || !r.value ? null : r.value;
   if (!pane) {
-    const explicit = r.error && !r.timedOut && !['herdr_failed', 'herdr_malformed'].includes(r.error.code);
-    if (explicit) { writeLedger(requestId, { ...record, state: 'refused', error: r.error }); return fail(msg, 'herdr', r.error.code, r.error.message); }
-    return fail(msg, 'herdr', 'outcome_unknown', `Herdr may have made a pane (${r.error ? r.error.message : 'no pane id in its reply'}); check Herdr before trying again`);
+    if (r.error && !AMBIGUOUS.has(r.error.code)) { writeLedger(requestId, { ...record, state: 'refused', error: r.error }); return fail(msg, 'carrier', r.error.code, r.error.message); }
+    return fail(msg, 'carrier', 'outcome_unknown', `the carrier may have made a pane (${r.error ? r.error.message : 'no target id in its reply'}); check it before trying again`);
   }
   writeLedger(requestId, { ...record, pane, state: 'pane' });
   rediscover();
   let warning;
-  // Naming failure cannot discard a created pane or authorize another split.
-  const renamed = await herdrCall(['pane', 'rename', pane, name], 5000);
-  if (renamed.error) warning = `pane not named: ${renamed.error.code}: ${renamed.error.message}`.slice(0, 300);
-  // The Session id is bound before Herdr runs anything: Pi creates the Session with exactly this id.
+  // Naming failure cannot discard a created target or authorize another create.
+  const labelled = await carrierCall('label', pane, name);
+  if (labelled.error) warning = `pane not named: ${labelled.error.code}: ${labelled.error.message}`.slice(0, 300);
+  // The Session id is bound before anything runs: Pi creates the Session with exactly this id.
   const piArgs = resume ? ['--session', resume] : ['--session-id', sessionId];
-  const start = await startInPane(name, pane, piArgs, shellReadyMs);
+  const start = await startInPane(pane, piArgs, shellReadyMs);
   rediscover();
   const base = { pane, name, ...(warning ? { warning } : {}) };
-  if (start.error && START_REFUSALS.includes(start.error.code)) {
+  if (start.error && !start.ran) {
     writeLedger(requestId, { ...record, pane, state: 'refused', error: start.error });
-    return ackOf(msg, 'herdr', { ok: false, ...base, error: start.error });
+    return ackOf(msg, 'carrier', { ok: false, ...base, error: start.error });
   }
   // A readiness timeout can follow a successful start: say so, and never retry.
   const state = start.error ? 'unknown' : 'started';
-  // Pi writes its Session file only once there is a message, so the first prompt goes with the spawn. This pane is
-  // ours (just made, and in the ledger), so no binding recheck. Typing into a pane whose start is unproven could
-  // land in a shell: then the prompt is not sent.
+  // Pi writes its Session file only once there is a message, so the first prompt goes with the spawn: through the new
+  // Pi's control when it answers (plan D3), else typed into this pane (just made, and in the ledger), whose Pi reported
+  // itself ready. Typing into a pane whose start is unproven could land in a shell: then the prompt is not sent.
   let submitted;
   if (msg.prompt && msg.prompt.trim()) {
-    // A new pane's editor is empty; slash text would still run as a command (viaKeys).
-    if (msg.prompt.trim().startsWith('/')) submitted = { error: { code: 'needs_control', message: MESSAGE_NEEDS_CONTROL } };
-    else if (state !== 'started') submitted = { error: { code: 'not_started', message: 'Pi was not confirmed ready in the pane; the prompt was not sent' } };
+    if (state !== 'started') submitted = { error: { code: 'not_started', message: 'Pi was not confirmed ready in the pane; the prompt was not sent' } };
     else {
-      const typed = await herdrRun(['agent', 'prompt', pane, msg.prompt]);
-      submitted = typed.err ? { error: { code: 'keys_failed', message: errText(typed.err, typed.stdout, typed.stderr) } } : { via: 'keys', evidence: 'sent' };
+      const ctl = await controlForSession(sessionId, resume, spawnControlMs);
+      if (ctl && !ctl.protocol) {
+        try {
+          const rep = await controlRequest(ctl.descriptor.socket, { id: `c${++controlSeq}`, op: 'submit', text: msg.prompt, deliverAs: 'steer' }, controlSubmitMs);
+          submitted = rep.ok ? { via: 'control', evidence: rep.evidence, ...(rep.submission ? { submission: rep.submission } : {}) } : { error: refusalOf(rep, ctl, 'submit') };
+        } catch (e) { submitted = { error: { code: 'control_unconfirmed', message: String(e.message || e).slice(0, 300) } }; }
+      } else if (msg.prompt.trim().startsWith('/')) submitted = { error: { code: 'needs_control', message: MESSAGE_NEEDS_CONTROL } };
+      else {
+        let typed = await carrierCall('type', pane, msg.prompt);
+        if (!typed.error) typed = await carrierCall('keys', pane, ['enter']);
+        submitted = typed.error ? { error: { code: 'keys_failed', message: `${typed.error.code}: ${typed.error.message}` } } : { via: 'keys', evidence: 'sent' };
+      }
     }
   }
   writeLedger(requestId, { ...record, pane, state, ...(submitted ? { submitted } : {}) });
-  ackOf(msg, 'herdr', { ok: true, evidence: state, ...base, ...(submitted ? { submitted } : {}), ...(start.error ? { fact: `${start.error.code}: ${start.error.message}`.slice(0, 300) } : {}) });
-}
-
-/**
- * `herdr agent start` in `pane`. A shell runs its startup files and prompt hooks in the foreground first (starship init
- * and prompt take ~0.5 s idle, longer under load); a shell whose Pi just exited takes a moment to get its prompt back.
- * Until the prompt is up, Herdr answers agent_pane_busy and runs nothing. For a pane this agent just made, or one whose
- * Pi it just stopped under the Session's relaunch lock, that refusal is transient: ask again for up to `readyMs`.
- */
-async function startInPane(name, pane, piArgs, readyMs) {
-  let start;
-  for (const until = Date.now() + readyMs; ;) {
-    start = await herdrCall(['agent', 'start', name, '--kind', 'pi', '--pane', pane, '--timeout', String(agentStartMs), '--', ...piArgs], agentStartMs + 5000);
-    if (start.error?.code !== 'agent_pane_busy' || Date.now() >= until) break;
-    // A new pane's shell starts in well under a second: ask again soon. Relaunch's busy loop polls on its own clock.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  if (start.error?.code === 'agent_pane_busy')
-    start.error = { ...start.error, message: `${start.error.message} after ${Math.round(readyMs / 1000)} s; its shell never reached an idle prompt` };
-  return start;
+  ackOf(msg, 'carrier', { ok: true, evidence: state, ...base, ...(submitted ? { submitted } : {}), ...(start.error ? { fact: `${start.error.code}: ${start.error.message}`.slice(0, 300) } : {}) });
 }
 
 async function closePane(msg) {
-  if (!(typeof msg.session === 'string' && msg.session) && !msg.expectSession || typeof msg.pane !== 'string' || !msg.pane) return fail(msg, 'herdr', 'bad_request', 'session (or expectSession) and pane required');
-  // Any pane closes, as in Herdr itself: a Team tracks its own members' exits.
-  if (!herdr) return fail(msg, 'herdr', 'no_route', 'herdr not found on this host');
-  if (!await checkSession()) return fail(msg, 'herdr', 'herdr_unavailable', `Herdr session ${herdrSession} not running`);
-  // Ordered get -> list -> recheck -> close. A change between the recheck and the close is not excluded.
-  const got = await herdrCall(['pane', 'get', msg.pane], 5000);
-  if (got.error) return fail(msg, 'herdr', got.error.code, got.error.message);
-  const ws = got.value.pane?.workspace_id;
-  if (paneIdOf(got.value.pane) !== msg.pane || typeof ws !== 'string' || !ws) return fail(msg, 'herdr', 'herdr_malformed', 'pane get did not return the exact pane and its workspace');
-  const listed = await herdrCall(['pane', 'list', '--workspace', ws], 5000);
-  if (listed.error) return fail(msg, 'herdr', listed.error.code, listed.error.message);
-  if (!Array.isArray(listed.value.panes)) return fail(msg, 'herdr', 'herdr_malformed', 'pane list did not return panes');
-  // Closing the last pane deletes the workspace: only after the owner confirmed it.
-  if (listed.value.panes.length <= 1 && msg.lastPane !== true)
-    return fail(msg, 'herdr', 'final_pane', `pane ${msg.pane} is the last pane in workspace ${ws}; closing it closes the workspace`);
+  if (!(typeof msg.session === 'string' && msg.session) && !msg.expectSession || typeof msg.pane !== 'string' || !msg.pane) return fail(msg, 'carrier', 'bad_request', 'session (or expectSession) and pane required');
+  // Any pane closes, as in the carrier itself: a Team tracks its own members' exits.
+  if (!carrier) return fail(msg, 'carrier', 'no_route', 'no terminal carrier on this host');
+  if (!await checkCarrier()) return fail(msg, 'carrier', 'carrier_unavailable', 'the terminal carrier on this host does not answer');
+  // Ordered target -> layout -> binding -> close. A change between the binding and the close is not excluded.
+  const got = await carrierCall('target', msg.pane);
+  if (got.error) return fail(msg, 'carrier', got.error.code, got.error.message);
+  if (!got.value?.exists) return fail(msg, 'carrier', 'pane_moved', 'the pane is gone');
+  const group = got.value.group;
+  const listed = await carrierCall('layout');
+  if (listed.error) return fail(msg, 'carrier', listed.error.code, listed.error.message);
+  const g = (listed.value || []).find((x) => x.id === group);
+  const count = g ? g.windows.reduce((n, w) => n + (w.targets?.length ?? 0), 0) : 0;
+  // Closing the last pane of a group empties it: only after the owner confirmed it.
+  if (count <= 1 && msg.lastPane !== true)
+    return fail(msg, 'carrier', 'final_pane', `pane ${msg.pane} is the last pane in ${g?.label || group || 'its group'}; closing it empties the group`);
   // A new agent with no Session file yet is bound through the spawn ledger, as for submit.
   const b = msg.session ? await boundPane(msg) : await spawnedBinding(msg);
-  if (b.error) return b.error[0] === 'binding_changed' ? fail(msg, 'herdr', 'pane_moved', 'the pane no longer shows this Session') : fail(msg, 'herdr', ...b.error);
-  const closed = await herdrCall(['pane', 'close', msg.pane], 5000);
+  if (b.error) return b.error[0] === 'binding_changed' ? fail(msg, 'carrier', 'pane_moved', 'the pane no longer shows this Session') : fail(msg, 'carrier', ...b.error);
+  const closed = await carrierCall('close', msg.pane);
   rediscover();
-  if (closed.error) return fail(msg, 'herdr', closed.error.code, closed.error.message);
-  ackOf(msg, 'herdr', { ok: true, evidence: 'closed' });
+  if (closed.error) return fail(msg, 'carrier', closed.error.code, closed.error.message);
+  ackOf(msg, 'carrier', { ok: true, evidence: 'closed' });
 }
 
 // ---- Relaunch (contract section 5): stop Pi in its pane, then start it on the same Session file in that pane ----
@@ -1011,9 +1227,13 @@ function writeJson(file, value) {
   fs.writeFileSync(tmp, JSON.stringify({ ...value, at: Date.now() }), { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
-/** One `ps` column of a process (`lstart`, `args`); null when it is gone. */
-function psField(pid, field) {
-  return new Promise((resolve) => cp.execFile('ps', ['-ww', '-o', `${field}=`, '-p', String(pid)], { timeout: 3000 }, (err, stdout) => resolve(err ? null : String(stdout).trim() || null)));
+/**
+ * One `ps` column of a process (`lstart`, `args`); null when it is gone. `cLocale` prints dates in the C locale, for a
+ * value that is parsed: a Host with a non-English LC_TIME prints `lstart` in a form `Date.parse` cannot read.
+ */
+function psField(pid, field, { cLocale = false } = {}) {
+  const opts = { timeout: 3000, ...(cLocale ? { env: { ...process.env, LC_ALL: 'C' } } : {}) };
+  return new Promise((resolve) => cp.execFile('ps', ['-ww', '-o', `${field}=`, '-p', String(pid)], opts, (err, stdout) => resolve(err ? null : String(stdout).trim() || null)));
 }
 let selfStart;
 const writerId = async () => ({ pid: process.pid, nonce: agentNonce, start: selfStart ??= await psField(process.pid, 'lstart') });
@@ -1023,6 +1243,49 @@ async function sameProcess(pid, start) {
   return !start || await psField(pid, 'lstart') === start;
 }
 const liveDescriptorFor = (file) => readDescriptors().some((d) => d.sessionFile === file && Number.isInteger(d.pid) && pidAlive(d.pid));
+
+// The hc-control dirs a holder can publish in: this agent's and the default agent dir's. A Pi started with another
+// agent dir (a Rex overlay) publishes elsewhere, and a hub on the default dir reads it; the reverse holds too.
+const holderControlDirs = () => [...new Set([controlDir, path.join(os.homedir(), '.pi/agent', 'hc-control')].map((d) => path.resolve(d)))];
+const realFile = (p) => { const abs = path.resolve(p); return realOf(abs) ?? abs; };
+/**
+ * The descriptor's pid is still the process that wrote it: alive, and started no later than the descriptor
+ * (`startedAt`; a control reload rewrites it later, never earlier). A reused pid started after it. When either time is
+ * unreadable, a live pid counts: a false refusal is safer than a second writer.
+ */
+async function descriptorPidLive(d) {
+  if (!Number.isInteger(d.pid) || !pidAlive(d.pid)) return false;
+  const wrote = typeof d.startedAt === 'number' ? d.startedAt : Date.parse(String(d.startedAt ?? ''));
+  const began = Date.parse(String(await psField(d.pid, 'lstart', { cLocale: true }) ?? ''));
+  return !Number.isFinite(wrote) || !Number.isFinite(began) || began <= wrote + 2000;
+}
+/**
+ * The live Pis other than `exceptPid` that hold Session `file`: a live control descriptor naming it in any known
+ * control dir, whatever carrier runs that Pi. This is the only signal. A Pi without a live pi-hc-control endpoint, or
+ * one that publishes in another dir, is not seen: Pi rewrites its process title, so neither ps, KERN_PROCARGS2 nor
+ * /proc/<pid>/cmdline names its Session file.
+ */
+async function sessionHolders(file, exceptPid) {
+  const real = realFile(file), holders = [];
+  for (const dir of holderControlDirs())
+    for (const d of readDescriptors(dir)) {
+      if (d.pid === exceptPid || d.pid === process.pid || holders.some((h) => h.pid === d.pid) || realFile(d.sessionFile) !== real) continue;
+      if (!await descriptorPidLive(d)) continue;
+      const targets = (Array.isArray(d.carrierTargets) ? d.carrierTargets : [])
+        .filter((t) => t && typeof t.target === 'string').map((t) => `${typeof t.carrier === 'string' ? `${t.carrier} ` : ''}${t.target}`.slice(0, 80));
+      holders.push({ pid: d.pid, dir, targets: targets.slice(0, 3) });
+    }
+  return holders;
+}
+/** The refusal for a held Session file, naming its holder; null when no live control holds it. */
+async function heldRefusal(file, exceptPid) {
+  const holders = await sessionHolders(file, exceptPid);
+  const first = holders[0];
+  if (!first) return null;
+  const where = first.targets.length ? `runs in ${first.targets.join(', ')}; ` : '';
+  const more = holders.length > 1 ? ` and ${holders.length - 1} more` : '';
+  return ['already_running', `Another live Pi holds this Session file (pid ${first.pid}; ${where}its control is in ${first.dir}${more}); AmPi started nothing. Act on it where it runs, or stop it first`];
+}
 
 /** The Session's relaunch lock, or the reason it is not this request's. Resumes a lock whose writer died. */
 async function claimRelaunch(msg, file) {
@@ -1132,8 +1395,7 @@ async function holdForRelaunch(file, hold, holdMs) {
 }
 
 /**
- * A foreground process's program name, as Herdr's detection reads it (herdr src/detect/mod.rs: argv0, else the name).
- * Herdr on macOS reports `argv0`; on Linux it reports only `argv`, `cmdline` and `name`. A login shell's `-` is dropped.
+ * A foreground process's program name (carrier process(): argv0, else the name). A login shell's `-` is dropped.
  */
 const procName = (x) => path.basename(String(x?.argv0 ?? x?.argv?.[0] ?? x?.name ?? '')).replace(/^-/, '');
 
@@ -1153,38 +1415,42 @@ function droppedFlags(args) {
 
 /**
  * What the pane runs now: the bound Pi process, its control, and what a stop would lose. Sends nothing.
- * Pi is the pane's foreground process (named `pi`, the foreground process group); its shell must outlive it, or the
- * pane would close with Pi. A live control for the file must belong to that process: any other is a second writer.
+ * Pi is the pane's foreground process (the live control's pid, or a process run as `pi`); its shell must outlive it, or
+ * the pane would close with Pi. A live control for the file must belong to that process: any other is a second writer.
  */
 async function inspectPane(msg, file) {
   const b = await boundPane(msg);
   if (b.error) return { error: b.error[0] === 'binding_changed' ? ['binding_changed', 'the pane no longer shows this Session'] : b.error };
-  const info = await herdrCall(['pane', 'process-info', '--pane', msg.pane], 5000);
-  if (info.error) return { error: info.error.code === 'herdr_failed' && /unrecognized|unexpected|subcommand|invalid/i.test(info.error.message) ? ['herdr_outdated', 'this Herdr has no `pane process-info`; update Herdr on this Host'] : [info.error.code, info.error.message] };
-  const p = info.value.process_info ?? info.value;
-  const fg = Array.isArray(p.foreground_processes) ? p.foreground_processes : [];
-  const isPi = (x) => Number.isInteger(x?.pid) && procName(x) === 'pi';
-  const pi = fg.find((x) => isPi(x) && x.pid === p.foreground_process_group_id) ?? fg.find(isPi);
-  if (!pi) return { error: ['not_pi', 'AmPi cannot find the Pi process in this pane'] };
-  if (!Number.isInteger(p.shell_pid) || p.shell_pid === pi.pid) return { error: ['no_shell', 'Pi is the only process in this pane, so it cannot start again there'] };
-  const start = await psField(pi.pid, 'lstart');
+  const info = await carrierCall('process', msg.pane);
+  if (info.error) return { error: info.error.code === 'refused' && /unknown|unsupported|not supported|unrecognized/i.test(info.error.message) ? ['carrier_outdated', 'the terminal carrier on this Host cannot report the processes in a pane; update it'] : [info.error.code, info.error.message] };
+  const p = info.value ?? {}, fg = p.foreground;
+  if (!fg || p.shellOwnsForeground || !Number.isInteger(fg.pid)) return { error: ['not_pi', 'AmPi cannot find the Pi process in this pane'] };
+  const ctlPid = readDescriptors().find((d) => d.sessionFile === file && Number.isInteger(d.pid) && pidAlive(d.pid))?.pid;
+  const args = await psField(fg.pid, 'args');
+  const isPi = fg.pid === ctlPid || procName(fg) === 'pi' || String(args || '').split(/\s+/).some((t) => path.basename(t) === 'pi');
+  if (!isPi) return { error: ['not_pi', 'AmPi cannot find the Pi process in this pane'] };
+  if (!Number.isInteger(p.shellPid) || p.shellPid === fg.pid) return { error: ['no_shell', 'Pi is the only process in this pane, so it cannot start again there'] };
+  const start = await psField(fg.pid, 'lstart');
   if (!start) return { error: ['not_pi', 'the Pi process in this pane exited'] };
   let control = null;
   for (const d of readDescriptors()) {
     if (d.sessionFile !== file || !Number.isInteger(d.pid) || !pidAlive(d.pid)) continue;
-    if (d.pid !== pi.pid) return { error: ['pid_mismatch', `another process (pid ${d.pid}) holds this Session's control socket`] };
+    if (d.pid !== fg.pid) return { error: ['pid_mismatch', `another process (pid ${d.pid}) holds this Session's control socket`] };
     if (d.state === 'reloading') return { error: ['control_reloading', 'pi-hc-control in this Pi is reloading; try again in a few seconds'] };
     const r = await probe(d);
     if (r?.value) control = r;
   }
+  // Any other live holder, in another control dir or outside any pane: stopping this Pi would leave two writers.
+  const held = await heldRefusal(file, fg.pid);
+  if (held) return { error: held };
   const v = control?.value;
-  const status = b.agent.agent_status;
-  const activity = v ? (v.compacting ? 'compacting' : v.idle ? 'idle' : 'working') : status === 'working' || status === 'blocked' ? status : 'idle';
+  const state = b.status?.state;
+  const activity = v ? (v.compacting ? 'compacting' : state === 'blocked' ? 'blocked' : v.idle ? 'idle' : 'working') : state === 'working' || state === 'blocked' ? state : 'idle';
   const queued = v ? (v.pending?.steer ?? 0) + (v.pending?.followUp ?? 0) : 0;
-  const screen = await herdrRun(['agent', 'read', msg.pane, '--source', 'visible'], 5000);
+  const screen = await carrierCall('screen', msg.pane);
   return {
-    agent: b.agent, pid: pi.pid, start, control, activity, queued,
-    editorEmpty: !screen.err && editorEmpty(screen.stdout), dropped: droppedFlags(await psField(pi.pid, 'args')),
+    pid: fg.pid, start, control, activity, queued,
+    editorEmpty: !screen.error && !!screen.value?.alternate && editorEmpty(screen.value.text), dropped: droppedFlags(args),
   };
 }
 
@@ -1227,221 +1493,36 @@ async function waitFor(pred, ms) {
   }
 }
 /**
- * Start Pi on `file` in the pane it just left, deciding before `deadline`. Herdr starts an agent only in a pane it has
- * released the stopped agent from, and only while the shell is the sole foreground process. Herdr releases the stopped
- * agent (its name: agent_name_taken for this pane; its identity: agent_pane_busy) on a later detection pass, so both
- * refusals are transient for a while: ask again until the same refusal has lasted `shellReadyMs`, or until the deadline.
- * A busy pane whose shell passes inspectShell for `shellSettleMs`, with a proven empty prompt, gets the typed start
- * (fallback below). Herdr is asked at most twice a second.
- * Returns { start } (Herdr's answer) | { typed } | { refused: { reason, plain, raw } }.
+ * Start Pi on `file` in the pane it just left, deciding before `deadline` (plan D3). The pane's shell must own the
+ * terminal again, and its last row must be a bare prompt that holds for `shellSettleMs`: a row with other text means
+ * someone types there, so AmPi types nothing. Then the carrier types `pi --session <file>` and Enter.
+ * Returns { typed: true } | { refused: { reason, plain, raw } } | { unknown: raw } (the line may have been typed).
  */
-async function restartInPane(rec, file, deadline) {
-  let key = null, since = 0;
-  for (;;) {
-    const start = await herdrCall(['agent', 'start', rec.name, '--kind', 'pi', '--pane', rec.pane, '--timeout', String(agentStartMs), '--', '--session', file], agentStartMs + 5000);
-    const e = start.error;
-    if (!e) return { start };
-    const raw = `${e.code}: ${e.message}`;
-    // Herdr checks the name before the pane: a name the stopped agent in this pane still holds is not released yet.
-    const heldHere = e.code === 'agent_name_taken' && String(e.message).includes(`pane_id=${rec.pane} `);
-    if (e.code !== 'agent_pane_busy' && !heldHere)
-      return START_REFUSALS.includes(e.code) ? { refused: { reason: 'herdr_refused', plain: 'Herdr refused to start Pi in the pane', raw } } : { start };
-    const state = heldHere
-      ? { key: 'held', reason: 'herdr_not_released', plain: 'Herdr still holds the agent name of the stopped Pi' }
-      : await inspectShell(rec.pane);
-    const now = Date.now();
-    if (state.key !== key) { key = state.key; since = now; }
-    let why = state;
-    if (state.eligible && now - since >= shellSettleMs) {
-      const proof = promptProof(file, now);
-      if (proof.refused) return { refused: { ...proof.refused, raw } };
-      if (proof.prompt !== undefined) {
-        const typed = await typeStart(rec, file, state, proof);
-        return typed.refused ? { refused: { ...typed.refused, raw } } : typed;
-      }
-      why = proof.pending;
+async function startAgain(rec, file, deadline) {
+  const refused = (reason, plain, raw = '') => ({ refused: { reason, plain, raw } });
+  let row = null, since = 0, why = refused('shell_not_foreground', "the pane's shell did not get the terminal back");
+  for (const until = Math.min(deadline, Date.now() + shellReadyMs); ;) {
+    const p = await carrierCall('process', rec.pane);
+    if (p.error) return refused('carrier_refused', 'the carrier did not report the pane', `${p.error.code}: ${p.error.message}`);
+    const fg = p.value?.foreground;
+    if (fg && procName(fg) === 'pi' && !p.value.shellOwnsForeground) return refused('pi_running', 'a Pi runs in the pane again');
+    if (p.value?.shellOwnsForeground) {
+      const s = await carrierCall('screen', rec.pane, { tailLines: 3 });
+      const last = s.error ? null : String(s.value?.text ?? '').trimEnd().split('\n').pop().trimEnd();
+      if (last !== row) { row = last; since = Date.now(); }
+      if (row !== null && !promptEndRe.test(row)) why = refused('shell_line_not_empty', `the pane's last line does not end like an empty shell prompt ("${row.slice(-40)}"); AmPi typed nothing`);
+      else if (row !== null && Date.now() - since >= shellSettleMs) break;
+      else why = refused('shell_not_settled', "the pane's shell line kept changing");
     }
-    if (now - since >= shellReadyMs) return { refused: { ...why, raw } };
-    if (now >= deadline) return { refused: { reason: 'host_slow', plain: 'too little time was left to start Pi', raw } };
-    await sleep(500);
+    if (Date.now() >= until) return Date.now() >= deadline ? refused('host_slow', 'too little time was left to start Pi') : why;
+    await sleep(100);
   }
+  const run = await carrierCall('runLine', rec.pane, startCommand(file));
+  if (!run.error) return { typed: true };
+  const raw = `${run.error.code}: ${run.error.message}`;
+  return START_REFUSALS.includes(run.error.code) ? refused('carrier_refused', 'the carrier refused to type the start into the pane', raw) : { unknown: raw };
 }
-/** `pi --session <file>` as the owner types it into the pane's shell: the path single-quoted when it needs quoting. */
-const PLAIN_ARG = /^[A-Za-z0-9_./:@%+=,-]+$/;
-const startCommand = (file) => `pi --session ${PLAIN_ARG.test(file) ? file : `'${file.replace(/'/g, `'\\''`)}'`}`;
-
-// ---- Typed start (fallback) ----
-// Herdr 0.9.5 starts an agent only where the shell is the sole foreground process (src/platform/mod.rs). A shell helper
-// in the shell's own process group (zsh-histdb's sqlite3 coprocess) keeps the pane busy for the shell's life, so AmPi
-// types the start into a proven idle shell. Delete this section, its call in restartInPane, and the screen watch calls
-// in relaunchSteps and runRelaunch, when Herdr accepts a pane beside a helper that does not read the terminal (draft:
-// herdr-upstream-busy.md, pi-backend.md §5).
-
-const SHELLS = ['zsh', 'bash', 'fish'];
-const terminalRe = new RegExp(cfg.terminalPattern ?? '^/dev/(tty|pts/|console)');
-/** A process's open descriptors as { fd, name } (numeric fds only), or null when AmPi cannot read them. */
-function fdsOf(pid) {
-  if (process.platform === 'linux') {
-    try {
-      return Promise.resolve(fs.readdirSync(`/proc/${pid}/fd`).map((fd) => {
-        try { return { fd: Number(fd), name: fs.readlinkSync(`/proc/${pid}/fd/${fd}`) }; } catch { return null; }
-      }).filter(Boolean));
-    } catch { return Promise.resolve(null); }
-  }
-  // `lsof -Fn`: `p<pid>`, then per descriptor `f<fd>` and usually `n<name>` (a pipe may have none).
-  return new Promise((resolve) => cp.execFile('lsof', ['-a', '-p', String(pid), '-Fn'], { timeout: 3000 }, (err, stdout) => {
-    const fds = [];
-    for (const l of String(stdout || '').split('\n')) {
-      if (l.startsWith('f')) fds.push({ fd: /^\d+$/.test(l.slice(1)) ? Number(l.slice(1)) : NaN, name: '' });
-      else if (l.startsWith('n') && fds.length) fds[fds.length - 1].name = l.slice(1);
-    }
-    const numbered = fds.filter((x) => Number.isInteger(x.fd));
-    resolve(numbered.length ? numbered : null);
-  }));
-}
-/** The pane's last screen lines: a change there (a prompt redraw, typed text) restarts the settle wait. */
-async function screenTail(pane) {
-  const r = await herdrRun(['pane', 'read', pane, '--source', 'recent-unwrapped', '--lines', '5'], 5000);
-  return r.err ? '?' : String(r.stdout).trimEnd();
-}
-/**
- * The pane's shell while Herdr refuses it as busy. `eligible`: the shell owns the terminal (the foreground process group
- * is the shell's), it is zsh, bash or fish, and no other member of that group reads the pane's terminal. A member reads
- * it when its fd 0 or any fd above 2 is one of the shell's terminal devices or any terminal device (`/dev/tty`
- * included). A zle widget runs with the shell's fd 0 on /dev/null and its terminal on fd 10 or 11, so AmPi takes the
- * shell's terminals from all its fds. zsh-histdb's sqlite3 reads a pipe and passes. Otherwise `reason` and `plain` name
- * the state. `key` names the members and the screen tail.
- */
-async function inspectShell(pane) {
-  const busy = { reason: 'herdr_pane_busy', plain: 'Herdr still counts the pane as busy' };
-  const info = await herdrCall(['pane', 'process-info', '--pane', pane], 5000);
-  if (info.error) return { key: `error|${info.error.code}`, ...busy };
-  const p = info.value.process_info ?? info.value;
-  const fg = Array.isArray(p.foreground_processes) ? p.foreground_processes.filter((x) => Number.isInteger(x?.pid)) : [];
-  const key = `${fg.map((x) => x.pid).sort((a, b) => a - b).join(',')}|${await screenTail(pane)}`;
-  const state = (reason, plain) => ({ key: `${key}|${reason}`, reason, plain });
-  if (!Number.isInteger(p.shell_pid) || p.foreground_process_group_id !== p.shell_pid) return state('shell_not_foreground', 'a program other than the shell holds the pane');
-  if (fg.some((x) => procName(x) === 'pi')) return state('pi_running', 'a Pi runs in the pane again');
-  const shell = fg.find((x) => x.pid === p.shell_pid);
-  if (!shell || !SHELLS.includes(procName(shell))) return state('shell_unsupported', `Herdr counts the pane as busy, and AmPi types a start only into ${SHELLS.join(', ')}`);
-  const others = fg.filter((x) => x.pid !== p.shell_pid);
-  if (!others.length) return { key, ...busy };
-  const shellFds = await fdsOf(p.shell_pid);
-  const terminals = new Set((shellFds ?? []).map((x) => x.name).filter((n) => terminalRe.test(n)));
-  if (!terminals.size) return state('shell_terminal_unknown', "AmPi cannot find the shell's terminal");
-  for (const x of others) {
-    const fds = await fdsOf(x.pid);
-    if (!fds) return state('helper_fds_unknown', `AmPi cannot read what ${procName(x)} (pid ${x.pid}) in the shell has open`);
-    const reads = fds.find((d) => (d.fd === 0 || d.fd > 2) && (terminals.has(d.name) || terminalRe.test(d.name)));
-    if (reads) return state('helper_reads_terminal', `${procName(x)} (pid ${x.pid}) in the shell reads the pane's terminal on fd ${reads.fd}`);
-  }
-  return { key, eligible: true, helpers: others.map((x) => `${procName(x)} pid ${x.pid}`).join(', ') };
-}
-/** Press one key in a pane. Herdr 0.9.5 `pane send-keys` prints nothing on success and an error envelope on refusal. */
-async function paneKey(pane, key) {
-  const r = await herdrCall(['pane', 'send-keys', pane, key], 5000);
-  return r.error?.code === 'herdr_malformed' ? {} : r;
-}
-/** The cursor row of a screen tail: its last line. */
-const rowOf = (tail) => tail.split('\n').pop().trimEnd();
-
-/**
- * Screen watches by Session file. A relaunch starts one before it signals Pi and ends it with the run. The watch reads
- * the pane's screen tail every 100 ms and keeps each distinct tail with the time AmPi first read it and `alive`: the
- * stopped Pi still ran right after the read, so the tail is Pi's. A tail read after Pi exited is the shell's.
- */
-const screenWatches = new Map();
-const promptDrawMs = cfg.promptDrawMs ?? 1000;
 const promptEndRe = new RegExp(cfg.promptEndPattern ?? '[❯$%#>➜λ»]$');
-/** Start the watch on `file`'s pane for the Pi `pid`; resolves after the first read, so that read is Pi's screen. */
-async function watchScreen(file, pane, pid) {
-  endScreenWatch(file);
-  const w = { samples: [], on: true };
-  screenWatches.set(file, w);
-  const read = async () => {
-    const r = await herdrRun(['pane', 'read', pane, '--source', 'recent-unwrapped', '--lines', '5'], 5000);
-    if (r.err || !w.on) return;
-    const tail = String(r.stdout).trimEnd(), alive = pidAlive(pid);
-    const last = w.samples.at(-1);
-    if (last?.tail !== tail) w.samples.push({ tail, at: Date.now(), alive });
-  };
-  await read();
-  void (async () => { while (w.on) { await sleep(100); await read(); } })();
-}
-function endScreenWatch(file) {
-  const w = screenWatches.get(file);
-  if (w) { w.on = false; screenWatches.delete(file); }
-}
-/**
- * The proof that the pane's shell line is empty. A shell draws a fresh prompt with an empty line when Pi exits. The
- * screen tails after the last one Pi showed belong to the shell. All must appear within `promptDrawMs` of the first: a
- * slow prompt may draw in steps, but a later change is typed text. The last tail must hold `shellSettleMs` and end
- * with a prompt character. Returns { prompt, tail } | { pending } (wait) | { refused } (never type in this run).
- */
-function promptProof(file, now) {
-  const w = screenWatches.get(file);
-  if (!w) return { refused: { reason: 'no_prompt_proof', plain: 'AmPi did not watch the pane when Pi exited, so it cannot prove the shell line is empty' } };
-  let k = w.samples.length - 1;
-  while (k >= 0 && !w.samples[k].alive) k--;
-  const drawn = w.samples.slice(k + 1), last = drawn.at(-1);
-  if (!last) return { pending: { reason: 'no_prompt', plain: "AmPi did not see the pane's shell draw its prompt" } };
-  if (last.at - drawn[0].at > promptDrawMs) return { refused: { reason: 'shell_in_use', plain: "the pane's shell line changed after its prompt appeared; AmPi typed nothing" } };
-  if (now - last.at < shellSettleMs) return { pending: { reason: 'shell_not_settled', plain: "the pane's shell line kept changing" } };
-  const prompt = rowOf(last.tail);
-  if (!promptEndRe.test(prompt)) return { refused: { reason: 'prompt_unrecognized', plain: `the pane's last line does not end like a shell prompt ("${prompt.slice(-40)}"); AmPi typed nothing` } };
-  return { prompt, tail: last.tail };
-}
-/**
- * Type `pi --session <file>` into the shell and press Enter. AmPi sends no ctrl+u: an untouched fresh prompt has an
- * empty line (promptProof), and a vi-mode ctrl+u can leave text. AmPi types only when the screen tail is still the
- * proven prompt, and presses Enter only when the row is the prompt, then spaces, then the command. Grey autosuggestion
- * text may follow the command; Enter runs only the typed text. Otherwise backspaces remove exactly the typed text.
- */
-async function typeStart(rec, file, shell, proof) {
-  if (!PLAIN_ARG.test(file)) return { refused: { reason: 'unsafe_path', plain: 'the Session path needs shell quoting, so AmPi did not type it' } };
-  const command = `pi --session ${file}`;
-  const keysFailed = (e) => ({ refused: { reason: 'keys_failed', plain: `Herdr did not send keys to the pane (${e})` } });
-  const untype = () => herdrCall(['pane', 'send-keys', rec.pane, ...Array(command.length).fill('backspace')], 5000);
-  if (await screenTail(rec.pane) !== proof.tail) return { refused: { reason: 'shell_in_use', plain: "the pane's shell line changed after its prompt appeared; AmPi typed nothing" } };
-  const typed = await herdrRun(fill(keys.typeArgv, { pane: rec.pane, text: command }), 5000);
-  const shows = (tail) => {
-    const row = rowOf(tail);
-    return row.startsWith(proof.prompt) && row.slice(proof.prompt.length).replace(/^ */, '').startsWith(command);
-  };
-  let ok = false;
-  if (!typed.err) for (const end = Date.now() + 2000; Date.now() < end && !(ok = shows(await screenTail(rec.pane))); await sleep(100));
-  if (!ok) {
-    await untype();
-    return typed.err ? keysFailed(errText(typed.err, typed.stdout, typed.stderr)) : { refused: { reason: 'shell_line_not_empty', plain: "the pane's shell line showed other text than the command; AmPi removed its own text and ran nothing" } };
-  }
-  const entered = await paneKey(rec.pane, 'enter');
-  if (entered.error && !entered.timedOut) {
-    await untype();
-    return keysFailed(`${entered.error.code}: ${entered.error.message}`);
-  }
-  return { typed: `Herdr counted the pane busy beside ${shell.helpers}` };
-}
-/** Herdr's detection shows a Pi agent in `pane` on the Session `file`. */
-async function herdrShowsPi(pane, file) {
-  const r = await herdrCall(['agent', 'get', pane], 5000);
-  const a = r.value?.agent;
-  return a?.agent === 'pi' && a.agent_session?.value === file;
-}
-/**
- * The proof a Herdr start gives, after a typed start: Herdr shows Pi on this Session file in the pane, then the new
- * control answers. Herdr names only the agents it starts, so AmPi gives the new Pi the stopped one's name back: Pi Team
- * Bright finds a Worker's Herdr agent by that name (carrier-observation.ts, herdrCarrierName).
- */
-async function proveTypedStart(rec, file, typed, ms) {
-  let ctl = null;
-  const shown = await waitFor(async () => await herdrShowsPi(rec.pane, file) && (!rec.oldNonce || !!(ctl = await newControl(file, rec.oldNonce, 0))), ms);
-  if (!shown) return { evidence: 'unknown', warning: `AmPi typed the start into the pane's shell (${typed}), but Herdr did not show Pi on this Session` };
-  const named = await herdrCall(['agent', 'rename', rec.pane, rec.name], 5000);
-  if (!named.error) return { evidence: 'started', ctl };
-  process.stderr.write(`remote-agent relaunch: herdr agent rename ${rec.pane} ${rec.name}: ${named.error.code}: ${named.error.message}\n`);
-  return { evidence: 'started', ctl, warning: `Herdr did not name the new Pi ${rec.name}, so Pi Team Bright cannot read its Herdr activity. Run \`herdr agent rename ${rec.pane} ${rec.name}\`.` };
-}
-// ---- end of typed start (fallback) ----
 
 /** The new Pi's control: live on the file, with another nonce than the stopped one. */
 async function newControl(file, oldNonce, ms) {
@@ -1455,17 +1536,17 @@ async function newControl(file, oldNonce, ms) {
 }
 
 async function relaunch(msg) {
-  if (typeof msg.requestId !== 'string' || !ID_RE.test(msg.requestId)) return fail(msg, 'herdr', 'bad_request', 'requestId must be a UUID');
-  if (typeof msg.session !== 'string' || !path.isAbsolute(msg.session) || typeof msg.pane !== 'string' || !msg.pane) return fail(msg, 'herdr', 'bad_request', 'session and pane required');
-  if (!herdr) return fail(msg, 'herdr', 'no_route', 'herdr not found on this host');
-  if (!await checkSession()) return fail(msg, 'herdr', 'herdr_unavailable', `Herdr session ${herdrSession} not running`);
+  if (typeof msg.requestId !== 'string' || !ID_RE.test(msg.requestId)) return fail(msg, 'carrier', 'bad_request', 'requestId must be a UUID');
+  if (typeof msg.session !== 'string' || !path.isAbsolute(msg.session) || typeof msg.pane !== 'string' || !msg.pane) return fail(msg, 'carrier', 'bad_request', 'session and pane required');
+  if (!carrier) return fail(msg, 'carrier', 'no_route', 'no terminal carrier on this host');
+  if (!carrierReady && !await checkCarrier()) return fail(msg, 'carrier', 'carrier_unavailable', 'the terminal carrier on this host does not answer');
   const file = path.resolve(msg.session);
   if (msg.check) {
-    if (relaunchActive.has(file) || relaunchLocked(file)) return fail(msg, 'herdr', RELAUNCHING.code, 'Pi is already relaunching in this pane');
-    if (stopFence(file)) return fail(msg, 'herdr', 'stop_pending', 'Pi got the stop signal and has not exited yet');
+    if (relaunchActive.has(file) || relaunchLocked(file)) return fail(msg, 'carrier', RELAUNCHING.code, 'Pi is already relaunching in this pane');
+    if (stopFence(file)) return fail(msg, 'carrier', 'stop_pending', 'Pi got the stop signal and has not exited yet');
     const i = await inspectPane(msg, file);
-    if (i.error) return fail(msg, 'herdr', ...i.error);
-    return ackOf(msg, 'herdr', { ok: true, evidence: 'checked', check: { activity: i.activity, queued: i.queued, editorEmpty: i.editorEmpty, dropped: i.dropped, control: !!i.control } });
+    if (i.error) return fail(msg, 'carrier', ...i.error);
+    return ackOf(msg, 'carrier', { ok: true, evidence: 'checked', check: { activity: i.activity, queued: i.queued, editorEmpty: i.editorEmpty, dropped: i.dropped, control: !!i.control } });
   }
   let run = relaunchRuns.get(msg.requestId);
   if (!run) {
@@ -1473,13 +1554,13 @@ async function relaunch(msg) {
     relaunchRuns.set(msg.requestId, run);
     void run.finally(() => relaunchRuns.delete(msg.requestId));
   }
-  ackOf(msg, 'herdr', await run);
+  ackOf(msg, 'carrier', await run);
 }
 
 async function runRelaunch(msg, file) {
   if (relaunchActive.has(file)) return { ok: false, error: RELAUNCHING };
   relaunchActive.add(file);
-  try { return await relaunchSteps(msg, file); } finally { relaunchActive.delete(file); endHold(file, 'kept'); endScreenWatch(file); }
+  try { return await relaunchSteps(msg, file); } finally { relaunchActive.delete(file); endHold(file, 'kept'); }
 }
 
 async function relaunchSteps(msg, file) {
@@ -1493,7 +1574,7 @@ async function relaunchSteps(msg, file) {
   holdSends(file, { pending: true, until });
   const lock = lockFile(file);
   const save = (patch) => { rec = { ...rec, ...patch }; writeJson(lock, rec); };
-  const where = () => ({ pane: rec.pane, ...(rec.name ? { name: rec.name } : {}) });
+  const where = () => ({ pane: rec.pane });
   // Nothing was stopped: no answer, so the owner may retry the same request (with force).
   const abandon = (code, message) => { releaseRelaunch(file, rec, null, false); endHold(file, 'kept'); return { ok: false, error: { code, message }, ...where() }; };
   const finish = (state, result) => { rec.state = state; releaseRelaunch(file, rec, result, true); endHold(file, state); rediscover(); return result; };
@@ -1502,7 +1583,7 @@ async function relaunchSteps(msg, file) {
     if (stopFence(file)) return abandon('stop_pending', 'Pi got the stop signal and has not exited yet');
     const i = await inspectPane(msg, file);
     if (i.error) return abandon(...i.error);
-    if (!msg.force && (i.activity !== 'idle' || i.queued)) return abandon('busy', i.queued && i.activity === 'idle' ? `Pi holds ${i.queued} queued message${i.queued === 1 ? '' : 's'}` : `Pi is ${i.activity === 'compacting' ? 'compacting' : 'running a turn'}`);
+    if (!msg.force && (i.activity !== 'idle' || i.queued)) return abandon('busy', i.queued && i.activity === 'idle' ? `Pi holds ${i.queued} queued message${i.queued === 1 ? '' : 's'}` : `Pi is ${i.activity === 'compacting' ? 'compacting' : i.activity === 'blocked' ? 'waiting for an answer' : 'running a turn'}`);
     if (!msg.force && !i.editorEmpty) return abandon('editor_not_empty', "The Pi pane's input box has text, or AmPi cannot read it");
     if (left() < relaunchStopMs + agentStartMs + 10_000) return abandon('host_slow', 'too little time was left to relaunch Pi safely');
     const oldNonce = i.control?.descriptor.nonce ?? null;
@@ -1514,8 +1595,7 @@ async function relaunchSteps(msg, file) {
     const now = i.control ? await probe(i.control.descriptor) : null;
     const queued = (now?.value?.submissions ?? []).filter((s) => s?.state === 'queued' && typeof s.submission === 'string')
       .map((s) => ({ submission: s.submission, text: String(s.text ?? ''), ...(s.expanded || s.truncated ? { expanded: true } : {}) }));
-    save({ state: 'stopping', name: i.agent.name || herdrName(i.agent.label || path.basename(file, '.jsonl')), pid: i.pid, start: i.start, oldNonce, size, queued, dropped: i.dropped });
-    await watchScreen(file, rec.pane, i.pid);
+    save({ state: 'stopping', pid: i.pid, start: i.start, oldNonce, size, queued, dropped: i.dropped });
     try { process.kill(i.pid, 'SIGTERM'); } catch (e) { if (e.code !== 'ESRCH') return abandon('stop_failed', `AmPi could not signal Pi: ${e.code || e.message}`); }
   } else holdSends(file, { oldNonce: rec.oldNonce ?? null, oldPid: rec.pid, until });
   if (rec.state === 'stopping') {
@@ -1533,10 +1613,11 @@ async function relaunchSteps(msg, file) {
   const outcome = () => ({ stopped, returned: rec.returned ?? [], delivered: rec.delivered ?? [], ...(rec.dropped?.length ? { dropped: rec.dropped } : {}) });
   if (rec.state === 'stopped') {
     // Two-writer guard, right before the start: no live control names the file, and no Pi runs in the pane.
-    if (liveDescriptorFor(file)) return finish('refused', { ok: false, error: { code: 'already_running', message: 'another Pi opened this Session while it was stopped; AmPi started nothing' }, ...where(), ...outcome() });
-    const info = await herdrCall(['pane', 'process-info', '--pane', rec.pane], 5000);
-    const fg = info.value?.process_info?.foreground_processes;
-    if (Array.isArray(fg) && fg.some((x) => procName(x) === 'pi'))
+    const held = await heldRefusal(file);
+    if (held) return finish('refused', { ok: false, error: { code: held[0], message: `Pi stopped and did not start again. ${held[1]}` }, ...where(), ...outcome() });
+    const info = await carrierCall('process', rec.pane);
+    const fg = info.value?.foreground;
+    if (fg && !info.value.shellOwnsForeground && procName(fg) === 'pi')
       return finish('refused', { ok: false, error: { code: 'already_running', message: 'a Pi runs in the pane again; AmPi started nothing' }, ...where(), ...outcome() });
     if (left() < agentStartMs + 5000) {
       // The lock stays at `stopped`: a retry of this request starts Pi.
@@ -1544,22 +1625,25 @@ async function relaunchSteps(msg, file) {
       return { ok: false, error: { code: 'start_deferred', message: 'Pi stopped, but too little time was left to start it; a retry of this request starts it' }, ...where(), ...outcome() };
     }
     save({ state: 'starting' });
-    const restart = await restartInPane(rec, file, until - agentStartMs - 5000);
+    const restart = await startAgain(rec, file, until - agentStartMs - 5000);
     if (restart.refused) {
       const { reason, plain, raw } = restart.refused;
       return finish('refused', { ok: false, error: { code: 'start_refused', message: `Pi stopped and did not start again: ${plain}`, detail: `${reason}: ${raw}`.slice(0, 300), command: startCommand(file) }, ...where(), ...outcome() });
     }
-    if (restart.typed) {
-      const p = await proveTypedStart(rec, file, restart.typed, Math.max(0, Math.min(relaunchControlMs, left() - 1000)));
-      return finish(p.evidence, { ok: true, evidence: p.evidence, startedBy: 'shell', ...where(), ...outcome(), ...(p.ctl ? { nonce: p.ctl.descriptor.nonce } : {}), ...(p.warning ? { warning: p.warning.slice(0, 300) } : {}) });
-    }
-    const { start } = restart;
-    const ctl = rec.oldNonce ? await newControl(file, rec.oldNonce, Math.max(0, Math.min(relaunchControlMs, left() - 1000))) : null;
-    const evidence = start.error || (rec.oldNonce && !ctl) ? 'unknown' : 'started';
-    const fact = start.error ? `${start.error.code}: ${start.error.message}` : rec.oldNonce && !ctl ? 'Herdr started Pi, but its control socket did not answer' : '';
-    return finish(evidence, { ok: true, evidence, startedBy: 'herdr', ...where(), ...outcome(), ...(ctl ? { nonce: ctl.descriptor.nonce } : {}), ...(fact ? { warning: fact.slice(0, 300) } : {}) });
+    // The proof of a start: Pi reports itself in the pane (OSC 7501 app=pi), then its new control answers and names
+    // this pane among its carrier targets.
+    const ms = Math.max(0, Math.min(agentStartMs, left() - 1000));
+    const ready = await waitStatus(rec.pane, piReady, ms);
+    const ctl = ready ? await newControl(file, rec.oldNonce ?? null, Math.max(0, Math.min(relaunchControlMs, left() - 1000))) : null;
+    const bound = !!ctl && (controlTargets(ctl).length === 0 || controlTargets(ctl).some((t) => sameTarget(t, rec.pane)));
+    const evidence = ready && bound ? 'started' : 'unknown';
+    const warning = restart.unknown ? `the carrier may have typed the start: ${restart.unknown}`
+      : !ready ? 'AmPi typed the start into the pane, but Pi did not report itself there'
+        : !ctl ? 'Pi started in the pane, but its control socket did not answer'
+          : !bound ? "Pi's control names another pane" : '';
+    return finish(evidence, { ok: true, evidence, startedBy: 'carrier', ...where(), ...outcome(), ...(ctl ? { nonce: ctl.descriptor.nonce } : {}), ...(warning ? { warning: warning.slice(0, 300) } : {}) });
   }
-  // `starting`: an earlier run asked Herdr to start Pi; its outcome is unknown. Never start a second Pi.
+  // `starting`: an earlier run typed the start; its outcome is unknown. Never start a second Pi.
   const ctl = await newControl(file, rec.oldNonce ?? null, Math.max(0, Math.min(2000, left())));
   if (ctl) return finish('started', { ok: true, evidence: 'started', ...where(), ...outcome(), nonce: ctl.descriptor.nonce });
   return finish('unknown', { ok: false, error: { code: 'outcome_unknown', message: 'an earlier attempt may have started Pi in the pane; check the pane, and Resume if it shows a shell' }, ...where(), ...outcome() });
@@ -1577,6 +1661,8 @@ async function command(msg) {
   if (msg.t === 'arc.request') { const relay = await arcRelay; if (relay) return relay.command(msg); out({ t: 'arc.ack', requestId: msg.requestId, result: { outcome: 'unknown' } }); return; }
   if (msg.t === 'forget') {
     const p = msg.path;
+    // An alias shares its file with a tracked copy: dropping it untracks nothing, and records no watermark.
+    if (aliases.has(p)) return ackOf(msg, null, { ok: true, evidence: 'alias' });
     if (typeof p !== 'string' || !tracked.has(p) && !forgotten.has(p)) return fail(msg, null, 'source_unknown', 'Source is not tracked; keep the local copy');
     if (lastAgents.some(a => a.session === p && (a.pane || a.control?.live))) return fail(msg, null, 'source_live', 'Session is live');
     let st;
@@ -1611,26 +1697,27 @@ process.stdin.on('data', (d) => {
 });
 process.stdin.on('end', () => quit(0, 'stdin end; the hub closed'));
 
-function liveTail() {
-  if (!herdr || !sessionReady) return;
-  for (const a of lastAgents) {
-    if (!a.pane || !watched.has(a.pane)) continue;
-    const active = a.status === 'working' || a.status === 'blocked' || Date.now() < (forceUntil.get(a.pane) || 0);
-    if (!active) {
-      if (liveLast.get(a.pane)) { liveLast.set(a.pane, ''); out({ t: 'live', pane: a.pane, session: a.session, text: '', at: Date.now() }); }
-      continue;
-    }
-    runHerdr(['agent', 'read', a.pane, '--source', 'visible'], { timeout: 3000, maxBuffer: 4 << 20 }, (err, stdout) => {
-      if (err) return;
-      let text = stdout;
-      try { const j = JSON.parse(stdout); text = j.result?.text ?? j.result?.output ?? stdout; } catch {}
+let tailing = false;
+async function liveTail() {
+  if (!carrier || !carrierReady || tailing) return;
+  tailing = true;
+  try {
+    await Promise.all(lastAgents.map(async (a) => {
+      if (!a.pane || !watched.has(a.pane)) return;
+      const active = a.status === 'working' || a.status === 'blocked' || Date.now() < (forceUntil.get(a.pane) || 0);
+      if (!active) {
+        if (liveLast.get(a.pane)) { liveLast.set(a.pane, ''); out({ t: 'live', pane: a.pane, session: a.session, text: '', at: Date.now() }); }
+        return;
+      }
+      const r = await carrierCall('screen', a.pane);
+      if (r.error) return;
+      const text = String(r.value?.text ?? '');
       if (liveLast.get(a.pane) === text) return;
       liveLast.set(a.pane, text);
       out({ t: 'live', pane: a.pane, session: a.session, text, at: Date.now() });
-    });
-  }
+    }));
+  } finally { tailing = false; }
 }
-
 // ---- optional Team view: Pi Team Bright's public observation contract, only if installed here ----
 // Pi lists installed packages in settings.json; accept only the package named @hypercarrier/pi-team-bright.
 function ptbObservationFile() {
@@ -1653,7 +1740,9 @@ let ptb; // undefined: not loaded yet; null: not installed on this host
 let teamOf = new Map(); // pane -> { pane, session, team, member, role }
 let recorded = [], teamTasks = {}; // recorded Memberships and public Task observations, independent of live panes
 let teamsBusy = false, teamsSent = '', goodAt = 0; // goodAt: time of the last applied snapshot
-// Same join rule as tools/pi-teams-hierarchy: exact herdr pane + exact Session path, current, exactly one match.
+// Same join rule as tools/pi-teams-hierarchy: exact carrier target + exact Session path, current, exactly one match.
+// A Membership's terminal target counts when its backend is this Host's carrier kind (identity().carrier).
+const ownTarget = (t) => !!t && typeof t.targetId === 'string' && !!carrierId?.carrier && t.backend === carrierId.carrier;
 async function readTeams() {
   if (teamsBusy || cfg.teams === false) return;
   teamsBusy = true;
@@ -1680,8 +1769,8 @@ async function readTeams() {
         } catch { issues.push('task_read_failed'); }
       }
       const members = team.memberships.map(m => ({ team: team.teamName, member: m.memberName, role: m.coordinationRole,
-        ...(m.session?.kind === 'pi-jsonl-path' ? { session: m.session.locator } : {}),
-        ...(m.terminalTarget?.backend === 'herdr' && m.terminalTarget.kind === 'pane' ? { pane: m.terminalTarget.targetId } : {}) }));
+        ...(m.session?.kind === 'pi-jsonl-path' ? { session: sessionPath(m.session.locator) } : {}),
+        ...(ownTarget(m.terminalTarget) ? { pane: m.terminalTarget.targetId } : {}) }));
       for (const m of members) if (m.session) track(m.session);
       nextRecorded.push(...members);
       nextTasks[team.teamName] = { availability: taskAvailability, tasks, issues: [...new Set(issues)] };
@@ -1694,11 +1783,11 @@ async function readTeams() {
     }
     recorded = nextRecorded; teamTasks = nextTasks;
     const members = snap.teams.flatMap((t) => t.memberships).filter((m) =>
-      m.terminalTarget?.backend === 'herdr' && m.terminalTarget.kind === 'pane' && m.session?.kind === 'pi-jsonl-path');
+      ownTarget(m.terminalTarget) && m.session?.kind === 'pi-jsonl-path');
     const next = new Map();
     for (const a of lastAgents) {
-      if (!a.pane || !a.session || !a.pi) continue; // herdr detected a Pi agent with an exact Session path
-      const exact = members.filter((m) => m.terminalTarget.targetId === a.pane && m.session.locator === a.session);
+      if (!a.pane || !a.session || !a.pi) continue; // a Pi target bound to an exact Session path
+      const exact = members.filter((m) => sameTarget(m.terminalTarget.targetId, a.pane) && sessionPath(m.session.locator) === a.session);
       const cur = exact.filter((m) => m.lifecycle?.state === 'current');
       const prev = teamOf.get(a.pane);
       if (cur.length === 1) next.set(a.pane, { pane: a.pane, session: a.session, membership: cur[0].membershipId, team: cur[0].teamName, member: cur[0].memberName, role: cur[0].coordinationRole });
@@ -1750,7 +1839,16 @@ function readLimits() {
 }
 
 if (tracing) traceEvents.push({ ph: 'i', s: 'p', name: 'hello', cat: 'startup', ts: traceNow(), pid: process.pid, tid: 0 });
-out({ t: 'hello', host: cfg.host || os.hostname(), pid: process.pid, herdr: !!herdr, herdrSession, control: (() => { try { return fs.readdirSync(controlDir).some((f) => f.endsWith('.json')); } catch { return false; } })(), at: Date.now() });
+out({ t: 'hello', host: cfg.host || os.hostname(), pid: process.pid, carrier: !!carrier, control: (() => { try { return fs.readdirSync(controlDir).some((f) => f.endsWith('.json')); } catch { return false; } })(), at: Date.now() });
+// The hub's copies seed the spellings, so a copied path stays its file's path across agent restarts: the real
+// spelling first, else the first in index order. Every other copied spelling of that file is an alias; the hub drops
+// its copy (a hub before this rule copied one file under two paths).
+{
+  const known = Object.keys(offsets).map((p) => [p, realOf(path.resolve(p))]).filter(([, real]) => real !== null);
+  for (const [p, real] of known) if (p === real) spellings.set(real, p);
+  for (const [p, real] of known) if (!spellings.has(real)) spellings.set(real, p);
+  for (const [p, real] of known) if (spellings.get(real) !== p) { aliases.set(p, spellings.get(real)); out({ t: 'alias', path: p, canonical: spellings.get(real) }); }
+}
 for (const p of Object.keys(offsets)) track(p);
 discover();
 setInterval(discover, discoverMs);

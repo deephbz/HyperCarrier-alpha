@@ -104,10 +104,10 @@ test("the empty composer's hint: a desktop keeps the full text; a touch device g
 	assert.equal(hint(false, true, true), COMPOSER_BUSY_HINT);
 	assert.equal(hint(false, false, true, true), "Message the agent… (Enter starts a turn, Shift+Enter adds a line, / for commands, paste or drop images)");
 	assert.equal(hint(false, false, true), "Message the agent… (Enter starts a turn, Shift+Enter adds a line, / for commands)");
-	assert.equal(hint(false, false, false), "Message the agent… (Enter types it into the Herdr pane, Shift+Enter adds a line)");
+	assert.equal(hint(false, false, false), "Message the agent… (Enter types it into its Rex block, Shift+Enter adds a line)");
 	assert.equal(hint(true, true, true), "Message · Enter steers");
 	assert.equal(hint(true, false, true, true), "Message · Enter starts a turn");
-	assert.equal(hint(true, false, false), "Message · Enter types in Herdr");
+	assert.equal(hint(true, false, false), "Message · Enter types in its block");
 	// A phone keyboard has Enter but no modifier keys: no touch hint names one.
 	const touchHints = [true, false].flatMap(busy => [true, false].flatMap(control => hint(true, busy, control)));
 	for (const text of touchHints) assert.doesNotMatch(text, /Alt|Shift|Ctrl|Esc|⌘|⌥/, `a touch hint names a key a phone lacks: ${text}`);

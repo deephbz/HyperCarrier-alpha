@@ -1,9 +1,7 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-// @ts-ignore: the perf scripts are plain ESM.
 import { checkLimits, hostLoad, indexRate, parseTrace, profileShift, profileStats, profileThread, profileToEvents, quantile, spanTable } from "../scripts/perf/report.mjs";
-// @ts-ignore: the perf scripts are plain ESM.
 import { compareSummaries, hostLine, summarizeGroup } from "../scripts/perf/compare.mjs";
 
 test("perf report: parseTrace reads arrays, traceEvents objects, and unterminated files with a torn last line", () => {
@@ -22,12 +20,12 @@ test("perf report: quantile interpolates and the median of an even list is the m
 test("perf report: spanTable subtracts nested children from self time, per thread", () => {
 	const x = (name: string, ts: number, dur: number, tid = 0) => ({ ph: "X", pid: 1, tid, cat: "startup", name, ts, dur });
 	const { stats, topLevel } = spanTable([x("outer", 0, 100), x("inner", 10, 30), x("inner", 50, 20), x("other", 0, 500, 1), x("gc", 5, 1)].map((e) => (e.name === "gc" ? { ...e, cat: "gc" } : e)));
-	const by = (name: string) => stats.find((s: { name: string }) => s.name === name);
+	const by = (name: string) => stats.find((s) => s.name === name)!;
 	assert.deepEqual([by("outer").total, by("outer").self], [100, 50]);
 	assert.deepEqual([by("inner").count, by("inner").total, by("inner").self], [2, 50, 50]);
-	assert.equal(by("gc"), undefined, "GC events are not spans");
-	assert.deepEqual(topLevel.get("1:0").map((e: { name: string }) => e.name), ["outer"]);
-	assert.deepEqual(topLevel.get("1:1").map((e: { name: string }) => e.name), ["other"]);
+	assert.equal(stats.find((s) => s.name === "gc"), undefined, "GC events are not spans");
+	assert.deepEqual(topLevel.get("1:0")!.map((e) => e.name), ["outer"]);
+	assert.deepEqual(topLevel.get("1:1")!.map((e) => e.name), ["other"]);
 });
 
 test("perf report: indexRate compares the last 10% of jobs per second with the first 10%", () => {
@@ -39,7 +37,7 @@ test("perf report: indexRate compares the last 10% of jobs per second with the f
 	assert.equal(rate.jobs, 100);
 	assert.equal(rate.complete, true);
 	assert.equal(rate.tailRatio, 0.25);
-	assert.equal(rate.perSecond.reduce((a: number, b: number) => a + b, 0), 100);
+	assert.equal(rate.perSecond!.reduce((a: number, b: number) => a + b, 0), 100);
 	assert.equal(indexRate([], undefined).complete, false);
 });
 
@@ -53,7 +51,7 @@ test("perf report: checkLimits gives pass, FAIL, or no data only for the scenari
 	const index = checkLimits({ ...summary, run: { scenario: "index" }, index: { complete: true, tailRatio: 0.4 } });
 	assert.deepEqual(index.map((l: { id: string; pass: boolean | null }) => [l.id, l.pass]), [["idle-rss", true], ["index-complete", true], ["index-rate-tail", false]]);
 	const missing = checkLimits({ ...summary, run: { scenario: "switch" } });
-	assert.equal(missing.find((l: { id: string }) => l.id === "switch-first-p95").pass, null);
+	assert.equal(missing.find((l) => l.id === "switch-first-p95")!.pass, null);
 	const app = checkLimits({ ...summary, run: { scenario: "app" }, scenario: { stats: { "open→window-shown": 420, "open→first-session-row-painted": 1300 } } });
 	assert.deepEqual(app.map((l: { id: string; pass: boolean | null }) => [l.id, l.pass]), [["app-window", true], ["app-first-row", false], ["idle-rss", true], ["loop-wall", false]]);
 });
@@ -76,7 +74,7 @@ test("perf report: profileStats splits busy and idle; profileShift maps the prof
 	const stats = profileStats(profile);
 	assert.equal(stats.busy, 6000);
 	assert.equal(stats.idle, 4000);
-	const work = stats.functions.find((f: { fn: string }) => f.fn === "work");
+	const work = stats.functions.find((f) => f.fn === "work")!;
 	assert.deepEqual([work.self, work.where], [3000, "apps/ampi/src/trace.ts:10"]);
 	// Spin samples cover profile time 5_001_000..5_004_000 (midpoint 5_002_500); the trace saw it at 9e12..+3000.
 	const sync = { ph: "X", name: "clock-sync", pid: 7, tid: 0, ts: 9e12, dur: 3000 };
@@ -95,7 +93,7 @@ test("perf compare: group medians, pass counts, and noise-banded verdicts", () =
 	assert.equal(group.metrics["limit health"].median, 110);
 	assert.deepEqual(group.limits[0], { id: "health", label: "Health", target: "≤ 500", unit: "ms", pass: 3, fail: 0, noData: 0, median: 110, max: 120 });
 	assert.equal(group.metrics["limit health"].mad, 10);
-	const rows = Object.fromEntries(compareSummaries(a, [run(80, 305), run(85, 300), run(90, 310), run(600, 300, false)]).rows.map((r: { metric: string }) => [r.metric, r]));
+	const rows = Object.fromEntries(compareSummaries(a, [run(80, 305), run(85, 300), run(90, 310), run(600, 300, false)]).rows.map((r) => [r.metric, r]));
 	assert.equal(rows["limit health"].verdict, "better", "median 87.5 vs 110 is outside 2 × MAD 10, despite the 600 ms outlier");
 	assert.equal(rows["idle rss MB"].verdict, "≈", "a 2.5 MB delta is inside 2 × MAD 2.5");
 	assert.equal(rows["limit index-rate-tail"].verdict, "≈");

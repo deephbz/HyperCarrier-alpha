@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { ThreadOutline, ThreadOutlineReply } from "../../../src/shared/protocol.ts";
+import type { ThreadOutline } from "../../../src/shared/protocol.ts";
+import { applyOutline } from "../../../src/shared/outline-delta.ts";
 import { hub, refusal, useHosts } from "../client.ts";
 import { centerInList, href } from "../util.ts";
 import { readingLine } from "../keep-place.ts";
@@ -7,20 +8,6 @@ import { Popover, hoverIntent } from "./Popover.tsx";
 import { railLayout, type RailLayout } from "./rail-layout.ts";
 
 type OutlineState = { outline?: ThreadOutline; busy: boolean; error: string };
-
-/** The outline window: the newest prompts a Host returns (src/pi/working-set.ts). */
-const OUTLINE_WINDOW = 2000;
-
-/**
- * The page's half of the outline delta: a reply without `base` replaces the outline; a delta on the held version
- * appends its prompts and keeps the newest 2000. A delta on any other base is unusable ("again").
- */
-function applyOutline(held: ThreadOutline | undefined, reply: ThreadOutlineReply): ThreadOutline | "again" {
- const { base, ...outline } = reply;
- if (base === undefined) return outline;
- if (base !== held?.version) return "again";
- return { ...outline, users: [...held.users, ...outline.users].slice(-OUTLINE_WINDOW) };
-}
 
 /**
  * One outline request in flight for a thread identity; `again` asks once more when it lands. `resets` counts the
@@ -167,7 +154,6 @@ export function usePromptPlace(scroller: RefObject<HTMLElement | null>, outline:
   observe();
   return () => { el.removeEventListener("scroll", schedule); observer.disconnect(); children.disconnect(); cancelAnimationFrame(frame); };
   // The element itself is a dependency: a remounted scroller needs new listeners.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[scroller.current,outline,enabled]);
  return place;
 }

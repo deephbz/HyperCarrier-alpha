@@ -15,8 +15,9 @@ import { slashCommandSlots } from "../slash-command-slots.ts";
 import { useFocusPlacement } from "../context.ts";
 import { newId } from "../ids.ts";
 import { type ComposerApi, type ComposerSurface, type LocalCommand, type QueueOutcome, useThreadSurface } from "../shell-slots.ts";
+import { PI_TARGET } from "../host-kinds.ts";
 
-// biome-ignore lint: live and inbox docs are loosely typed JSON
+// Live and inbox docs are loosely typed JSON.
 type Any = any;
 
 type Image = { data: string; mimeType: string; name: string };
@@ -50,9 +51,9 @@ const PI_OUTCOMES: Record<string, QueueOutcome> = {
 };
 const PI_TEXTS: NonNullable<ComposerSurface["texts"]> = {
 	source: "Pi",
-	unsupported: "Only in the Pi pane",
-	refuseUnsupported: (name) => `/${name} works only in the Pi pane.`,
-	noImages: "this Session has no live control socket, so AmPi cannot send images; paste them in the Pi pane",
+	unsupported: `Only in the Pi ${PI_TARGET}`,
+	refuseUnsupported: (name) => `/${name} works only in the Pi ${PI_TARGET}.`,
+	noImages: `this Session has no live control socket, so AmPi cannot send images; paste them in the Pi ${PI_TARGET}`,
 };
 const PI_NO_EDIT = "Pi cannot edit a queued message; Stop returns it to Pi's input box.";
 /** A queue item's text; images and entries show as placeholders. */
@@ -327,7 +328,7 @@ export function Composer({
 	// Without a control the draft is typed into the pane, where Pi's TUI runs the command itself.
 	const commandsHint = !wantsCommands || loaded?.state === "ready" ? undefined
 		: !loaded || loaded.state === "loading" ? "Loading commands from Pi…"
-		: loaded.code === "no_control" ? "No control socket: Enter types a Pi command into the Pi pane's empty input box, and Pi runs it there"
+		: loaded.code === "no_control" ? `No control socket: Enter types a Pi command into the Pi ${PI_TARGET}'s empty input box, and Pi runs it there`
 		: loaded.code === "version_skew" ? loaded.message
 		: `Commands unavailable: ${hostErrorMessage(loaded, label)}`;
 	const local = surface.localCommands?.(place, api) ?? [];
@@ -448,7 +449,7 @@ export function Composer({
 		item.intent.route = route;
 		const ack = await hub.request(host, "thread.command", { threadId, name, ...(args ? { args } : {}), key: item.key, whenBusy, ...(abortTurn ? { abort: true } : {}) });
 		// Say what the acknowledgement proves (D15): keys show only that the command was typed into the pane.
-		const notice = ack.evidence === "sent" ? `Typed /${name} into the Pi pane (no receipt; its result shows there)` : ack.notice ?? (ack.disposition === "started" ? "Started a turn" : ack.disposition === "queued" ? "Queued" : `Sent /${name} to ${texts.source}`);
+		const notice = ack.evidence === "sent" ? `Typed /${name} into the Pi ${PI_TARGET} (no receipt; its result shows there)` : ack.notice ?? (ack.disposition === "started" ? "Started a turn" : ack.disposition === "queued" ? "Queued" : `Sent /${name} to ${texts.source}`);
 		let current = false;
 		updateCustody(draftKey, (c) => {
 			if (c.commandResult?.id !== item.key) return c;
@@ -569,7 +570,7 @@ export function Composer({
 		});
 		if (surface.onSubmitted?.(ack, before, api)) return;
 		// Say what the acknowledgement proves (D15): typed keys prove less than the control extension's admission.
-		if (ack?.evidence) setNote(ack.evidence === "sent" ? "Typed into the pane (no admission receipt)" : ack.evidence === "started" ? "Started a turn" : whenBusy === "steer" ? "Steer admitted" : "Queued");
+		if (ack?.evidence) setNote(ack.evidence === "sent" ? `Typed into the ${PI_TARGET} (no admission receipt)` : ack.evidence === "started" ? "Started a turn" : whenBusy === "steer" ? "Steer admitted" : "Queued");
 	};
 	const abort = async () => {
 		try {

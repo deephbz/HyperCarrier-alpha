@@ -69,7 +69,7 @@ class HubClient {
 	hostsListed = false;
 	/** The hub.json the hub read at start (hosts frame). */
 	config: string | undefined;
-	/** The hub.json rows this hub skips (hosts frame): they need the durable release. */
+	/** The hub.json rows this hub skips (hosts frame): durable Hosts of the frozen line (DURABLE_FROZEN). */
 	skipped: SkippedHost[] = [];
 	/** The hub's pinned Sessions (src/hub/pins.ts); replaced whole by each `pins` frame. */
 	pins: Pin[] = [];
@@ -126,7 +126,7 @@ class HubClient {
 		shell.postMessage({ type: "auth-refused" });
 	}
 
-	// biome-ignore lint: frames are loosely typed JSON
+	// Frames are loosely typed JSON.
 	#frame(frame: any): void {
 		switch (frame.t) {
 			case "hosts":
@@ -325,7 +325,7 @@ export function useVersionSkew(): boolean {
 	return useSyncExternalStore(subscribeHosts, () => hub.skew);
 }
 
-/** The hub.json rows the hub skips: they need the durable release. */
+/** The hub.json rows the hub skips: durable Hosts of the frozen line (DURABLE_FROZEN). */
 export function useSkippedHosts(): SkippedHost[] {
 	return useSyncExternalStore(subscribeHosts, () => hub.skipped);
 }

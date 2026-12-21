@@ -6,7 +6,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pin, ThreadSummary } from "../../../src/shared/protocol.ts";
 import { resolvePin } from "./pin-place.ts";
 import { hintPin, setPin, usePins } from "../client.ts";
-import { ago, go, href } from "../util.ts";
+import { ago, findSessions, go, href } from "../util.ts";
 import { Popover, at } from "./Popover.tsx";
 import type { HostThreads } from "./Sidebar.tsx";
 import { ActivityIcon } from "./ThreadStatus.tsx";
@@ -22,7 +22,8 @@ function rowLabel(t: ThreadSummary, threads: ThreadSummary[]): string {
 
 /**
  * Pinned Sessions above the Hosts. The section ignores the sidebar filter. A Session on several Host routes shows one
- * link per Host; one that no Host lists shows its saved title, dimmed, as "Not found on <host>".
+ * link per Host; one that no Host lists shows its saved title, dimmed, as "Not found on <host>". Such a gone row opens
+ * nothing: its Find and × buttons always show, and the row is a keyboard row whose Enter or click runs Find.
  */
 export function PinnedSection({ data }: { data: HostThreads[] }) {
 	const pins = usePins();
@@ -42,13 +43,21 @@ export function PinnedSection({ data }: { data: HostThreads[] }) {
 				const any = target ?? listed[0];
 				const title = any ? rowLabel(any.t, data.find((d) => d.host.link === any.host)!.threads) : pin.title || pin.threadId;
 				const choice = !target && listed.length > 1;
+				const find = () => findSessions(pin.title || pin.threadId);
+				// A gone row's click, or Enter on its row (sidebar-keys.ts "open"), runs Find.
+				const click = (e: React.MouseEvent) => {
+					const on = e.target as HTMLElement;
+					if (target && !on.closest("a, button")) go(target.host, pin.threadId);
+					else if (gone && !on.closest("button")) find();
+				};
 				return (
-					<div key={pin.threadId} className={`row pin-row${gone ? " gone" : ""}${choice ? " choice" : ""}`} data-pin={pin.threadId} onClick={(e) => target && !(e.target as HTMLElement).closest("a, button") && go(target.host, pin.threadId)} title={gone ? `${pin.title || pin.threadId}\nNot found on ${pin.host}` : any ? `${any.t.title}\n${any.t.cwd}` : pin.title}>
+					<div key={pin.threadId} className={`row pin-row${gone ? " gone" : ""}${choice ? " choice" : ""}`} data-pin={pin.threadId} onClick={click} title={gone ? `${pin.title || pin.threadId}\nNot found on ${pin.host}` : any ? `${any.t.title}\n${any.t.cwd}` : pin.title}>
 						<span className="mark-slot">{any && <ActivityIcon t={any.t} />}</span>
 						{choice
 							? <span className="title" dir="auto">{title}</span>
-							: <a className="title" href={target ? href.thread(target.host, pin.threadId) : undefined} data-nav-row={target ? "" : undefined} data-nav-id={`pin:${pin.threadId}`} tabIndex={-1} dir="auto">{title}</a>}
+							: <a className="title" href={target ? href.thread(target.host, pin.threadId) : undefined} data-nav-row={target || gone ? "" : undefined} data-nav-id={`pin:${pin.threadId}`} tabIndex={-1} dir="auto">{title}</a>}
 						{gone ? <span className="sub">Not found on {pin.host}</span> : any && <span className="sub">{ago(any.t.updatedAt)}</span>}
+						{gone && <button className="pin-x pin-find" aria-label={`Find ${title}`} title={pin.title ? "Find this Session by its saved title" : "Find this Session by its ID"} onClick={find}>Find</button>}
 						<button className="pin-x" aria-label={`Unpin ${title}`} title="Unpin" onClick={() => setPin(pin.host, pin.threadId, false)}>×</button>
 						{choice && <span className="pin-hosts">{listed.map((x) => <a key={x.host} href={href.thread(x.host, pin.threadId)} data-nav-row data-nav-id={`pin:${pin.threadId}@${x.host}`} tabIndex={-1} title={`Open on ${x.label}`}>{x.label}</a>)}</span>}
 					</div>

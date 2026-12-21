@@ -1,6 +1,6 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,14 +24,12 @@ test("a thread subscription opened before the Host lists its Session stays open 
 });
 
 test("before the Host's first Session list, an unknown Session is looked for, not reported missing", async (t) => {
-	// A Herdr that answers only `--version` holds back the first list for the 3 s session-check timeout.
-	// It must answer `--version`, or the agent falls back to the real Herdr on PATH.
-	const home = mkdtempSync(join(tmpdir(), "ampi-slow-herdr-"));
+	// A carrier whose identity check answers only after 3 s (then unreachable) holds back the first list.
+	const home = mkdtempSync(join(tmpdir(), "ampi-slow-carrier-"));
 	t.after(() => rmSync(home, { recursive: true, force: true }));
-	const bin = join(home, "herdr");
-	writeFileSync(bin, '#!/bin/sh\n[ "$1" = --version ] && exit 0\nsleep 30\n');
-	chmodSync(bin, 0o755);
-	const { browser } = await setup(t, { env: { HOME: home, HERDR_BIN: bin } });
+	const slow = join(home, "slow-carrier.cjs");
+	writeFileSync(slow, `module.exports = { createCarrier: () => ({ kind: "slow", identity: () => new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("slow"), { code: "unreachable" })), 3000)), events: () => () => {} }) };`);
+	const { browser } = await setup(t, { env: { HOME: home }, agent: { carrierModule: slow } });
 	const thread = browser.sub("devbox", { kind: "thread", threadId: "pi:sess-a" });
 	await browser.when(() => browser.closing.has(thread), 2_500, "a pending frame");
 	assert.deepEqual(browser.closing.get(thread), { t: "pending", reason: "Looking for this Session on the Host…" });
@@ -53,6 +51,6 @@ test("a Session whose copy has not derived yet, in a pane with no control, takes
 	assert.equal((browser.values.get(threads) as any).threads["pi:sess-a"], undefined);
 	const sent: any = await browser.req("devbox", "thread.submit", { threadId: "pi:sess-a", content: "typed early", whenBusy: "steer" });
 	assert.equal(sent.via, "keys");
-	assert.ok(f.herdrCalls().some((c: string[]) => c.includes("prompt") && c.includes("w1:p2") && c.includes("typed early")), "the text reached sess-a's pane");
+	assert.ok(f.carrierCalls().some((c) => c[0] === "type" && c[1] === "w1:p2" && c[2] === "typed early"), "the text reached sess-a's pane");
 	assert.equal((browser.values.get(threads) as any).threads["pi:sess-a"], undefined, "the copy derived during the send: this case did not hold");
 });

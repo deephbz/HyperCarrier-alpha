@@ -85,6 +85,37 @@ test("test runner: a file that kills its detached child without awaiting its exi
 	assert.doesNotMatch(output, /STRAY/);
 });
 
+// The stray scan runs only after a file that started a process (scripts/test-spawn-mark.mjs). A file that starts one
+// through the synchronous API, imported by name, is still scanned: its detached grandchild fails it. A file that
+// started nothing skips the scan.
+test("test runner: a file that started a process through spawnSync is still scanned, and one that started none is not", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "ampi-run-tests-")), home = tempHome();
+	const pidFile = join(home, "grandchild.pid");
+	t.after(() => {
+		try { process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL"); } catch {}
+		rmSync(dir, { recursive: true, force: true });
+	});
+	const starter = `const c = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" }); require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref();`;
+	const sync = join(dir, "sync.test.ts"), still = join(dir, "still.test.ts");
+	writeFileSync(sync, [
+		`import { execFileSync } from "node:child_process";`,
+		`import { test } from "node:test";`,
+		`test("starts a detached grandchild through a synchronous child", () => { execFileSync(process.execPath, ["-e", ${JSON.stringify(starter)}]); });`,
+	].join("\n"));
+	writeFileSync(still, 'import { test } from "node:test"; test("starts nothing", () => {});\n');
+	const run = spawnSync(process.execPath, [runner, sync, still], {
+		encoding: "utf8",
+		env: { ...process.env, AMPI_PREFLIGHT_DONE: "1", AMPI_TEST_CONCURRENCY: "2", AMPI_TEST_FILE_TIMEOUT_MS: "60000" },
+	});
+	const output = run.stdout + run.stderr;
+	assert.equal(run.status, 1, output);
+	const pid = Number(readFileSync(pidFile, "utf8"));
+	assert.match(output, new RegExp(`STRAY .*sync\\.test\\.ts: pid ${pid} `));
+	assert.match(output, /▸ pass .*still\.test\.ts/);
+	assert.match(output, /· stray scans 1$/m, "only the file that started a process was scanned");
+	assert.match(output, /failed files: .*sync\.test\.ts \(left 1 process running\)/, "the first test proves the runner ends a stray");
+});
+
 test("test runner: reports each file's new ampi-test directories without failing it", (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "ampi-run-tests-"));
 	const leakedPath = join(dir, "leaked-path");

@@ -1,9 +1,72 @@
-// @ts-nocheck: plain JavaScript in a .ts file, so Pi's /reload runs new code (jiti transpiles only TypeScript). Typing
-// it is a separate change.
 // Session control core: validates frames, honors compaction and C1 delivery
 // holds, submits owner input through Pi, runs typed slash commands, and
 // acknowledges only what Pi showed.
 // Transport-free so it runs under the real SDK in pi-sim.
+import { type CarrierTarget, carrierTargetsFrom, createActivity } from "./observation.ts";
+// Type annotations only: Node and Pi's jiti both strip them, so the runtime code is plain JavaScript.
+
+/** A model as Pi's registry reports it. */
+type Model = { provider: string; id: string; name?: string; reasoning?: boolean };
+type ImageBlock = { type: "image"; data: string; mimeType: string };
+/** The live Session context attach() binds; only the members the control reads. */
+export type ControlContext = {
+  isIdle(): boolean;
+  hasPendingMessages(): boolean;
+  abort(): void;
+  compact(options: { customInstructions?: string }): void;
+  ui?: { getEditorText?(): unknown };
+  sessionManager?: { getEntries?(): { type: string; id: string; message?: unknown }[] };
+  scopedModels?: { model: Model }[];
+  modelRegistry?: { getAvailable?(): Model[] };
+  model?: Model;
+};
+/** The Pi extension API members the control uses. Event payloads are Pi's and read defensively. */
+export type ControlPi = {
+  events?: { on?(channel: string, handler: (signal: any) => void): unknown };
+  on(event: string, handler: (event: any) => void): unknown;
+  sendUserMessage(content: unknown, options: { deliverAs: string; expandPromptTemplates?: boolean }): unknown;
+  getCommands(): { name: string; description?: string; source: string }[];
+  getThinkingLevel(): string;
+  setThinkingLevel(level: string): unknown;
+  setModel(model: Model): Promise<boolean>;
+  setSessionName(name: string): unknown;
+};
+type Timers = { setTimeout(fn: () => void, ms: number): any; clearTimeout(handle: any): void };
+export type ControlOptions = Partial<typeof DEFAULTS> & {
+  timers?: Timers;
+  stamp?: unknown;
+  onExpect?: (stamp: unknown) => void;
+  carrierTargets?: CarrierTarget[];
+};
+/** A submission this control put into Pi's queue; see `submissions` in createControl for the states. */
+type Submission = {
+  submission: string;
+  deliverAs: string;
+  text: string;
+  state: "queued" | "delivered" | "returned" | "dropped" | "unknown";
+  at: number;
+  expanded?: boolean;
+  images?: number;
+  entryId?: string;
+  message?: unknown;
+};
+/** What one delivery attempt settles with: evidence on admission, error and message on refusal. */
+type Outcome = { evidence?: string; entryId?: string; submission?: string; error?: string; message?: string };
+type Attempt = {
+  text: string;
+  expand: boolean;
+  images: number;
+  inputSeen: string | undefined;
+  userMessage: unknown;
+  record?: Submission;
+  settle(value: Outcome): void;
+  checkQueued(): void;
+  closeOut?: () => void;
+};
+/** One reply frame. */
+export type Reply = { id: unknown; ok: boolean; [field: string]: unknown };
+/** A decoded request frame; handle() validates each field before it reads it. */
+type Frame = Record<string, any>;
 
 export const HOLD_CHANNEL = "hc.delivery-hold";
 export const MAX_TEXT_BYTES = 1024 * 1024;
@@ -43,7 +106,7 @@ const PANE_ONLY = ["settings", "tree", "scoped-models", "export", "import", "sha
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 const NAME = /^[A-Za-z0-9][\w:.-]*$/;
 const KEEP_KEYS = 100;
-const textOf = (content) =>
+const textOf = (content: unknown): string =>
   typeof content === "string"
     ? content
     : Array.isArray(content)
@@ -51,11 +114,11 @@ const textOf = (content) =>
       : "";
 
 // Returns Pi ImageContent blocks, or a string that names the defect.
-const imagesOf = (images) => {
+const imagesOf = (images: unknown): string | { tooLarge: true; length?: undefined } | (ImageBlock[] & { tooLarge?: undefined }) => {
   if (images === undefined) return [];
   if (!Array.isArray(images) || images.length > MAX_IMAGES) return `images must be an array of at most ${MAX_IMAGES}.`;
   let total = 0;
-  const blocks = [];
+  const blocks: ImageBlock[] = [];
   for (const image of images) {
     const { data, mimeType } = image ?? {};
     if (!IMAGE_TYPES.has(mimeType)) return `image mimeType must be one of ${[...IMAGE_TYPES].join(", ")}.`;
@@ -67,47 +130,49 @@ const imagesOf = (images) => {
   return total > MAX_IMAGE_BYTES ? { tooLarge: true } : blocks;
 };
 
-const fail = (id, code, message, extra) => ({ id, ok: false, error: { code, message, ...extra } });
-const refOf = (model) => (model ? `${model.provider}/${model.id}` : null);
+const fail = (id: unknown, code: string, message: string | undefined, extra?: object): Reply => ({ id, ok: false, error: { code, message, ...extra } });
+const refOf = (model: Model | undefined) => (model ? `${model.provider}/${model.id}` : null);
 // Status carries each tracked text so a client can recover it; a longer text is clipped and marked.
 export const STATUS_TEXT_BYTES = 16 * 1024;
-const clipped = (text) => {
+const clipped = (text: string) => {
   const bytes = Buffer.from(text, "utf8");
   return bytes.length <= STATUS_TEXT_BYTES
     ? { text }
     : { text: bytes.subarray(0, STATUS_TEXT_BYTES).toString("utf8").replace(/\uFFFD$/, ""), truncated: true };
 };
 
-export function createControl(pi, options = {}) {
+export function createControl(pi: ControlPi, options: ControlOptions = {}) {
   const cfg = { ...DEFAULTS, ...options };
-  const timers = () => cfg.timers ?? globalThis;
-  const later = (fn, ms) => timers().setTimeout(fn, ms);
-  const cancel = (handle) => handle !== undefined && timers().clearTimeout(handle);
-  const sleep = (ms) => new Promise((resolve) => later(resolve, ms));
+  const timers = (): Timers => cfg.timers ?? globalThis;
+  const later = (fn: () => void, ms: number) => timers().setTimeout(fn, ms);
+  const cancel = (handle: unknown) => handle !== undefined && timers().clearTimeout(handle);
+  const sleep = (ms: number) => new Promise<void>((resolve) => later(resolve, ms));
 
-  let ctx;
-  let identity = {};
+  let ctx: ControlContext | undefined;
+  let identity: Record<string, unknown> = {};
   let closed = false;
   let runActive = false;
   let compacting = false;
   let settling = false;
-  let compactionLimit;
-  const holds = new Map(); // token -> { holder, timer }
-  const waiters = new Set();
-  const queue = { steer: [], followUp: [] }; // mirror of Pi's user queue
+  let compactionLimit: any;
+  const holds = new Map<string, { holder: string; timer: any }>(); // token -> { holder, timer }
+  const waiters = new Set<() => void>();
+  const queue: Record<string, string[]> = { steer: [], followUp: [] }; // mirror of Pi's user queue
   // Submissions this control put into Pi's queue, until their outcome is known (P7: admission is not delivery).
   // state: queued -> delivered (Pi started the user message) | returned (left the queue undelivered and the
   // editor draft holds the text, as Pi's abort and dequeue do) | dropped (left it undelivered, not in the editor).
-  const submissions = [];
-  let inflight;
-  let chain = Promise.resolve();
+  const submissions: Submission[] = [];
+  const activity = createActivity(pi, { isIdle: () => (ctx ? ctx.isIdle() : true) });
+  const carrierTargets = options.carrierTargets ?? carrierTargetsFrom();
+  let inflight: Attempt | undefined;
+  let chain: Promise<unknown> = Promise.resolve();
 
   const wake = () => {
     for (const waiter of [...waiters]) waiter();
   };
   const held = () => compacting || settling || holds.size > 0 || piCompacting();
   // Pi is idle only without a run and without compaction or branch summary.
-  const piCompacting = () => Boolean(ctx) && !runActive && !ctx.isIdle();
+  const piCompacting = () => Boolean(ctx) && !runActive && !ctx!.isIdle();
 
   const endCompaction = () => {
     if (!compacting) return;
@@ -122,7 +187,7 @@ export function createControl(pi, options = {}) {
     }, 0);
   };
 
-  const releaseHold = (token) => {
+  const releaseHold = (token: string) => {
     const hold = holds.get(token);
     if (!hold) return;
     cancel(hold.timer);
@@ -140,8 +205,8 @@ export function createControl(pi, options = {}) {
   // An emptied queue proves no delivery while a run can still be taking the message; decide once Pi is idle.
   const settleQueued = () => {
     if (!ctx || !ctx.isIdle() || ctx.hasPendingMessages()) return [];
-    const settled = [];
-    let editor;
+    const settled: Submission[] = [];
+    let editor: string | undefined;
     for (const record of submissions) {
       if (record.state !== "queued") continue;
       editor ??= String(ctx.ui?.getEditorText?.() ?? "");
@@ -153,13 +218,13 @@ export function createControl(pi, options = {}) {
     }
     let excess = submissions.filter((r) => r.state !== "queued").length - cfg.keepSettled;
     for (let i = 0; excess > 0 && i < submissions.length; )
-      if (submissions[i].state !== "queued") {
+      if (submissions[i]!.state !== "queued") {
         submissions.splice(i, 1);
         excess--;
       } else i++;
     return settled;
   };
-  const view = ({ submission, deliverAs, text, state, at, entryId, expanded, images }) => ({
+  const view = ({ submission, deliverAs, text, state, at, entryId, expanded, images }: Submission) => ({
     submission,
     deliverAs,
     state,
@@ -187,7 +252,7 @@ export function createControl(pi, options = {}) {
     if (previous && previous.holder !== holder) return;
     if (!active) return releaseHold(token);
     cancel(previous?.timer);
-    const hold = { holder, timer: undefined };
+    const hold: { holder: string; timer: any } = { holder, timer: undefined };
     holds.set(token, hold);
     hold.timer = later(() => {
       if (holds.get(token) === hold) releaseHold(token);
@@ -215,12 +280,12 @@ export function createControl(pi, options = {}) {
 
   pi.on("input", (event) => {
     if (event.streamingBehavior === "steer" || event.streamingBehavior === "followUp")
-      queue[event.streamingBehavior].push(event.text);
+      queue[event.streamingBehavior]!.push(event.text);
     if (inflight && !inflight.inputSeen && event.source === "extension" && event.text === inflight.text) {
       inflight.inputSeen = event.streamingBehavior ?? "start";
       if (inflight.inputSeen !== "start") {
-        inflight.record = { submission: globalThis.crypto.randomUUID(), deliverAs: inflight.inputSeen, text: event.text, state: "queued", at: Date.now(), ...(inflight.expand ? { expanded: true } : {}), ...(inflight.images ? { images: inflight.images } : {}) };
-        submissions.push(inflight.record);
+        inflight.record = { submission: globalThis.crypto.randomUUID(), deliverAs: inflight.inputSeen!, text: event.text, state: "queued", at: Date.now(), ...(inflight.expand ? { expanded: true } : {}), ...(inflight.images ? { images: inflight.images } : {}) };
+        submissions.push(inflight.record!);
         inflight.checkQueued();
       }
     }
@@ -229,10 +294,10 @@ export function createControl(pi, options = {}) {
   pi.on("message_start", (event) => {
     if (event.message?.role !== "user") return;
     const text = textOf(event.message.content);
-    for (const kind of ["steer", "followUp"]) {
-      const index = queue[kind].indexOf(text);
+    for (const kind of ["steer", "followUp"] as const) {
+      const index = queue[kind]!.indexOf(text);
       if (index !== -1) {
-        queue[kind].splice(index, 1);
+        queue[kind]!.splice(index, 1);
         break;
       }
     }
@@ -244,10 +309,10 @@ export function createControl(pi, options = {}) {
   });
 
   // Pi persists the user entry right after extensions see message_end.
-  const entryIdOf = (message) => {
+  const entryIdOf = (message: unknown) => {
     const entries = ctx?.sessionManager?.getEntries?.() ?? [];
     for (let i = entries.length - 1; i >= 0; i--)
-      if (entries[i].type === "message" && entries[i].message === message) return entries[i].id;
+      if (entries[i]!.type === "message" && entries[i]!.message === message) return entries[i]!.id;
   };
 
   pi.on("message_end", (event) => {
@@ -265,13 +330,13 @@ export function createControl(pi, options = {}) {
     }, 0);
   });
 
-  const waitOpen = async (deadline) => {
+  const waitOpen = async (deadline: number) => {
     while (held()) {
       if (closed) return "closed";
       const remaining = deadline - Date.now();
       if (remaining <= 0) return "timeout";
-      await new Promise((resolve) => {
-        let timer;
+      await new Promise<void>((resolve) => {
+        let timer: any;
         const done = () => {
           waiters.delete(done);
           cancel(timer);
@@ -285,12 +350,12 @@ export function createControl(pi, options = {}) {
     return closed ? "closed" : "open";
   };
 
-  const deliver = (text, deliverAs, expand, images = []) =>
-    new Promise((resolve) => {
+  const deliver = (text: string, deliverAs: string, expand: boolean, images: ImageBlock[] = []) =>
+    new Promise<Outcome>((resolve) => {
       let done = false;
-      let timer;
-      let poll;
-      const attempt = {
+      let timer: any;
+      let poll: any;
+      const attempt: Attempt = {
         text,
         expand,
         images: images.length,
@@ -337,12 +402,12 @@ export function createControl(pi, options = {}) {
         // Pi joins the text blocks of a content array, so the input event text still equals `text`.
         const content = images.length ? [...(text ? [{ type: "text", text }] : []), ...images] : text;
         pi.sendUserMessage(content, { deliverAs, ...(expand ? { expandPromptTemplates: true } : {}) });
-      } catch (error) {
+      } catch (error: any) {
         attempt.settle({ error: "not_admitted", message: String(error?.message ?? error) });
       }
     });
 
-  const submit = async (id, text, deliverAs, arrived, expand = false, images = []) => {
+  const submit = async (id: unknown, text: string, deliverAs: string, arrived: number, expand = false, images: ImageBlock[] = []): Promise<Reply> => {
     const gate = await waitOpen(arrived + cfg.holdWaitMs);
     if (gate === "closed") return fail(id, "closed", "Session control closed.");
     if (gate === "timeout")
@@ -352,7 +417,7 @@ export function createControl(pi, options = {}) {
     return { id, ok: true, ...result };
   };
 
-  const abort = async (id) => {
+  const abort = async (id: unknown): Promise<Reply> => {
     if (!ctx || ctx.isIdle()) return { id, ok: true, evidence: "idle" };
     // agent_settled may settle these before this loop sees idle; report them by identity.
     const queued = submissions.filter((r) => r.state === "queued");
@@ -369,10 +434,10 @@ export function createControl(pi, options = {}) {
 
   const compactingNow = () => compacting || settling || piCompacting();
   const usableModels = () => {
-    const scoped = ctx.scopedModels ?? [];
-    return scoped.length ? scoped.map((s) => s.model) : (ctx.modelRegistry?.getAvailable?.() ?? []);
+    const scoped = ctx!.scopedModels ?? [];
+    return scoped.length ? scoped.map((s) => s.model) : (ctx!.modelRegistry?.getAvailable?.() ?? []);
   };
-  const thinkingLevels = () => (ctx.model?.reasoning ? THINKING_LEVELS : ["off"]);
+  const thinkingLevels = () => (ctx!.model?.reasoning ? THINKING_LEVELS : ["off"]);
   // Built-ins first, as in Pi's TUI; then what Pi registers now (extension, prompt, skill).
   const listCommands = () => [
     ...BUILTINS.map(([name, description, argsHint]) => ({ name, description, argsHint, source: "builtin", supported: true })),
@@ -385,13 +450,13 @@ export function createControl(pi, options = {}) {
   const commands = () => ({
     commands: listCommands(),
     models: usableModels().map((m) => ({ ref: refOf(m), ...(m.name ? { name: m.name } : {}) })),
-    model: refOf(ctx.model),
+    model: refOf(ctx!.model),
     thinkingLevels: thinkingLevels(),
     thinking: pi.getThinkingLevel(),
   });
 
   // Exact provider/id, or a bare id that names one model, as Pi's TUI /model does (no fuzzy match).
-  const matchModel = (ref) => {
+  const matchModel = (ref: string): { model?: Model; matches?: (string | null)[] } => {
     const models = usableModels();
     const slash = ref.indexOf("/");
     const exact = slash > 0 && models.find((m) => m.provider === ref.slice(0, slash) && m.id === ref.slice(slash + 1));
@@ -400,15 +465,15 @@ export function createControl(pi, options = {}) {
     return bare.length === 1 ? { model: bare[0] } : { matches: bare.map(refOf) };
   };
 
-  const builtin = {
+  const builtin: Record<string, (id: unknown, args: string, frame: Frame) => Promise<Reply>> = {
     async model(id, args) {
       if (!args) return fail(id, "bad_args", "Name a model: /model <provider/id>.");
       const { model, matches } = matchModel(args);
       if (!model)
-        return matches.length
-          ? fail(id, "bad_args", `"${args}" names ${matches.length} models; use one of: ${matches.join(", ")}.`, { matches })
+        return matches!.length
+          ? fail(id, "bad_args", `"${args}" names ${matches!.length} models; use one of: ${matches!.join(", ")}.`, { matches })
           : fail(id, "bad_args", `No available model matches "${args}".`, { matches });
-      const busy = !ctx.isIdle();
+      const busy = !ctx!.isIdle();
       if (!(await pi.setModel(model))) return fail(id, "auth_missing", `No credentials for ${refOf(model)}.`);
       const ref = refOf(model);
       // Pi switches at once; a running turn uses the model from its next model call.
@@ -430,20 +495,20 @@ export function createControl(pi, options = {}) {
     },
     async compact(id, args, frame) {
       // Pi's compact aborts a running turn first; that must be the owner's explicit choice.
-      if (!ctx.isIdle() && frame.abort !== true)
+      if (!ctx!.isIdle() && frame.abort !== true)
         return fail(id, "busy", "Compact stops the running turn. Send again with abort to stop and compact.");
-      ctx.compact(args ? { customInstructions: args } : {});
+      ctx!.compact(args ? { customInstructions: args } : {});
       return { ...handled(id, "Compaction started"), evidence: "compaction_started" };
     },
   };
-  const handled = (id, notice, effect) => ({ id, ok: true, disposition: "handled", notice, ...(effect ? { effect } : {}) });
+  const handled = (id: unknown, notice: string, effect?: object): Reply => ({ id, ok: true, disposition: "handled", notice, ...(effect ? { effect } : {}) });
 
   // Resolve the name here, inside the chain: Pi sends an unregistered "/x" on as a plain user message.
-  const runCommand = async (id, frame, arrived) => {
+  const runCommand = async (id: unknown, frame: Frame, arrived: number): Promise<Reply> => {
     const { name } = frame;
     const args = (frame.args ?? "").trim();
     if (compactingNow()) return fail(id, "busy_compacting", "Pi is compacting; send the command after it ends.");
-    if (builtin[name]) return await builtin[name](id, args, frame);
+    if (builtin[name]) return await builtin[name]!(id, args, frame);
     if (PANE_ONLY.includes(name)) return fail(id, "unsupported_command", `/${name} works only in the Pi pane.`);
     const found = pi.getCommands().find((c) => c.name === name);
     if (!found) return fail(id, "unknown_command", `Pi has no command /${name}; nothing was sent.`);
@@ -458,8 +523,8 @@ export function createControl(pi, options = {}) {
     return reply.ok ? { ...reply, disposition: reply.evidence === "started" ? "started" : "queued" } : reply;
   };
 
-  const keyed = new Map(); // idempotency key -> reply promise
-  const command = (id, frame, arrived) => {
+  const keyed = new Map<string, Promise<Reply>>(); // idempotency key -> reply promise
+  const command = (id: unknown, frame: Frame, arrived: number) => {
     const { name, args, key, deliverAs } = frame;
     if (typeof name !== "string" || !NAME.test(name))
       return fail(id, "bad_request", "name must be a command name without the leading slash.");
@@ -467,12 +532,12 @@ export function createControl(pi, options = {}) {
     if (key !== undefined && (typeof key !== "string" || !key)) return fail(id, "bad_request", "key must be a nonempty string.");
     if (deliverAs !== undefined && !DELIVER_AS.has(deliverAs))
       return fail(id, "bad_request", 'deliverAs must be "steer" or "followUp".');
-    if (key && keyed.has(key)) return keyed.get(key).then((reply) => ({ ...reply, id }));
+    if (key && keyed.has(key)) return keyed.get(key)!.then((reply) => ({ ...reply, id }));
     const run = chain.then(() => runCommand(id, frame, arrived));
     chain = run.catch(() => {});
     if (key) {
       keyed.set(key, run);
-      if (keyed.size > KEEP_KEYS) keyed.delete(keyed.keys().next().value);
+      if (keyed.size > KEEP_KEYS) keyed.delete(keyed.keys().next().value!);
     }
     return run;
   };
@@ -484,6 +549,9 @@ export function createControl(pi, options = {}) {
       ...identity,
       idle: ctx ? ctx.isIdle() : false,
       compacting: compactingNow(),
+      // Observation facts Pi knows itself (observation.ts); a carrier needs no detection for them.
+      activity: activity.current(),
+      carrierTargets,
       held: holds.size > 0,
       pending: { steer: queue.steer.length, followUp: queue.followUp.length },
       submissions: submissions.map(view),
@@ -492,8 +560,8 @@ export function createControl(pi, options = {}) {
     };
   };
 
-  /** One decoded frame in, one reply out. Never throws. */
-  async function handle(frame) {
+  /** One decoded frame in, one reply out. Never throws. `frame` is untrusted JSON; each field is checked before use. */
+  async function handle(frame: any): Promise<Reply> {
     const arrived = Date.now();
     if (!frame || typeof frame !== "object" || Array.isArray(frame))
       return fail(null, "bad_request", "Frame must be a JSON object.");
@@ -532,7 +600,7 @@ export function createControl(pi, options = {}) {
         default:
           return fail(id, "unknown_op", "op must be status, submit, abort, commands, or command.");
       }
-    } catch (error) {
+    } catch (error: any) {
       return fail(id, "internal", String(error?.message ?? error));
     }
   }
@@ -541,16 +609,17 @@ export function createControl(pi, options = {}) {
     handle,
     status,
     /** Bind to a live Session. */
-    attach(context, ids) {
+    attach(context: ControlContext, ids: Record<string, unknown>) {
       ctx = context;
       identity = { ...ids };
       closed = false;
       reset();
+      activity.reset();
     },
     /** Session ending: refuse new work and fail outstanding work. */
     detach() {
       closed = true;
-      inflight?.closeOut();
+      inflight?.closeOut!();
       wake();
       reset();
       ctx = undefined;

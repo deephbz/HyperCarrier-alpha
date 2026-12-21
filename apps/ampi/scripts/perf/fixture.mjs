@@ -3,7 +3,7 @@
 // <PERF_HOME>/fixtures/<id>/
 //   manifest.json   id, kind, frozenAt, counts; never secrets
 //   sources/<n>/    frozen copies of every Session root the snapshot references; sources/0 is the Pi agent dir
-//   herdr/          a read-only Herdr replay: recorded list answers, every write verb refused
+//   carrier/        a read-only carrier replay (replay-carrier.cjs): recorded reads, every write refused
 //   home-cold/      AMPI_HOME before the first derivation (replicas + index.json): cloned for the `index` scenario
 //   home/           AMPI_HOME after the warm fill: every other scenario runs in it, in place, under the run lock
 //
@@ -13,10 +13,12 @@
 // recentMs = 4 days + (now - frozenAt), so the retained set stays fixed.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir, hostname } from "node:os";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PERF_HOME } from "./lock.mjs";
 
 const FIXTURES = join(PERF_HOME, "fixtures");
@@ -52,58 +54,37 @@ export function prepareHome(id, home) {
 	return manifest;
 }
 
-const REPLAY = `#!/bin/sh
-# Read-only Herdr replay for AmPi perf runs. Recorded list answers; every other verb is refused.
-d=$(dirname "$0")
-[ "$1" = "--version" ] && { cat "$d/version.txt"; exit 0; }
-[ "$1" = "--session" ] && shift 2
-case "$1 $2" in
-	"session list") cat "$d/session-list.json" ;;
-	"workspace list") cat "$d/workspace-list.json" ;;
-	"tab list") cat "$d/tab-list.json" ;;
-	"agent list") cat "$d/agent-list.json" ;;
-	"agent read") echo '{"result":{"text":""}}' ;;
-	*) echo '{"error":{"code":"perf_replay_read_only","message":"the perf fixture replays Herdr reads only"}}'; exit 1 ;;
-esac
-`;
+const HERE = dirname(fileURLToPath(import.meta.url));
 
+/** Writes the read-only carrier replay (replay-carrier.cjs, carrier.cjs, carrier.json) into `dir`; returns its module. */
 function writeReplay(dir, recorded) {
 	mkdirSync(dir, { recursive: true });
-	for (const [name, value] of Object.entries(recorded)) writeFileSync(join(dir, name), typeof value === "string" ? value : JSON.stringify(value));
-	writeFileSync(join(dir, "herdr"), REPLAY);
-	chmodSync(join(dir, "herdr"), 0o755);
-	return join(dir, "herdr");
+	copyFileSync(join(HERE, "replay-carrier.cjs"), join(dir, "replay-carrier.cjs"));
+	copyFileSync(join(HERE, "..", "..", "src", "pi", "carrier.cjs"), join(dir, "carrier.cjs"));
+	writeFileSync(join(dir, "carrier.json"), JSON.stringify(recorded));
+	return join(dir, "replay-carrier.cjs");
 }
 
-const READ_ONLY = new Set(["--version", "session list", "workspace list", "tab list", "agent list"]);
-
-/** Records the read-only Herdr answers the remote agent's discovery uses. Refuses any other verb. */
-function recordHerdr(herdr, session, mapPath) {
-	const run = (argv) => {
-		const verb = argv[0] === "--session" ? argv.slice(2, 4).join(" ") : argv[0] === "--version" ? "--version" : argv.slice(0, 2).join(" ");
-		if (!READ_ONLY.has(verb)) throw new Error(`refusing to record herdr ${verb}`);
-		return execFileSync(herdr, argv, { encoding: "utf8", timeout: 10_000 });
-	};
-	const version = run(["--version"]);
-	const sessions = JSON.parse(run(["session", "list", "--json"]));
-	// A scoped call can start a missing server, so only a running session is asked for its lists.
-	const running = sessions.sessions?.some((s) => s.name === session && s.running === true);
-	const empty = (key) => ({ result: { [key]: [] } });
-	const workspaces = running ? JSON.parse(run(["--session", session, "workspace", "list"])) : empty("workspaces");
-	const tabs = running ? JSON.parse(run(["--session", session, "tab", "list"])) : empty("tabs");
-	const agents = running ? JSON.parse(run(["--session", session, "agent", "list"])) : empty("agents");
+/**
+ * Records the carrier reads the Host agent's discovery uses: identity, layout, and each target's program status and
+ * Session. Only reads are called. A resume record keeps only its frozen `--session` path; a target whose Session lives
+ * outside the frozen roots keeps no resume record, so the agent never reads a live file.
+ */
+async function recordCarrier(carrier, mapPath) {
+	const identity = await carrier.identity();
+	const layout = await carrier.layout();
+	const ids = layout.flatMap((g) => g.windows.flatMap((w) => w.targets.map((t) => t.id)));
+	const targets = {};
 	let unfrozen = 0;
-	for (const agent of agents.result?.agents ?? []) {
-		if (agent.agent_session?.kind !== "path") continue;
-		const frozen = mapPath(agent.agent_session.value);
-		// A pane whose Session lives outside the frozen roots would make the agent read a live file.
-		if (frozen) agent.agent_session.value = frozen;
-		else {
-			delete agent.agent_session;
-			unfrozen++;
-		}
+	for (const id of ids) {
+		const status = await carrier.programStatus(id).catch(() => null);
+		const command = status?.app === "pi" ? (await carrier.resume(id).catch(() => null))?.command : undefined;
+		const at = command ? command.indexOf("--session") : -1;
+		const frozen = at >= 0 ? mapPath(command[at + 1] ?? "") : undefined;
+		if (command && !frozen) unfrozen++;
+		targets[id] = { status, resume: frozen ? { command: ["pi", "--session", frozen], app: "pi" } : null };
 	}
-	return { recorded: { "version.txt": version, "session-list.json": sessions, "workspace-list.json": workspaces, "tab-list.json": tabs, "agent-list.json": agents }, unfrozen, panes: agents.result?.agents?.length ?? 0 };
+	return { recorded: { identity: { ...identity, server: "perf-replay" }, layout, targets }, unfrozen, panes: Object.values(targets).filter((t) => t.status?.app === "pi").length };
 }
 
 /** The Host's cache dir name (PiHost constructor). */
@@ -118,7 +99,7 @@ const sessionsRoot = (path) => {
  * Freezes an owner AMPI_HOME (`from`) and every Session root its copies name. Sessions under the Pi agent dir become
  * sources/0, so the agent's recent-file walk sees the frozen tree.
  */
-export function makeOwnerFixture({ id = "owner", from, agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), herdr, log = console.error }) {
+export async function makeOwnerFixture({ id = "owner", from, agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), carrier, log = console.error }) {
 	const root = fixtureDir(id);
 	const building = `${root}.building`;
 	rmSync(building, { recursive: true, force: true });
@@ -171,11 +152,10 @@ export function makeOwnerFixture({ id = "owner", from, agentDir = process.env.PI
 		writeFileSync(file, JSON.stringify(next), { mode: 0o600 });
 		for (const name of readdirSync(join(home, "pi-cache", dir))) if (name.includes(".sqlite")) rmSync(join(home, "pi-cache", dir, name), { force: true });
 	}
-	const herdrBin = herdr ?? [join(homedir(), ".local", "bin", "herdr")].find(existsSync) ?? "herdr";
-	const { recorded, unfrozen, panes } = recordHerdr(herdrBin, host.herdrSession ?? "default", mapPath);
-	writeReplay(join(building, "herdr"), recorded);
-	host.agentConfig = { ...host.agentConfig, agentDir: join(root, "sources", "0") };
-	host.env = { ...host.env, HERDR_BIN: join(root, "herdr", "herdr") };
+	const live = carrier ?? createRequire(import.meta.url)("../../src/pi/carrier-rex.cjs").createRexCarrier({ server: host.carrierServer ?? "local" });
+	const { recorded, unfrozen, panes } = await recordCarrier(live, mapPath);
+	writeReplay(join(building, "carrier"), recorded);
+	host.agentConfig = { ...host.agentConfig, agentDir: join(root, "sources", "0"), carrierModule: join(root, "carrier", "replay-carrier.cjs") };
 	writeFileSync(join(home, "hub.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 	const manifest = { id, kind: "owner", frozenAt, createdAt: new Date(frozenAt).toISOString(), copies, copiesOutsideRoots: outside, roots: roots.length, panes, panesOutsideRoots: unfrozen, filled: false };
 	writeFileSync(join(building, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -221,17 +201,15 @@ export function makeSyntheticFixture({ id = "synthetic", sessions = 40, entries 
 		files.push(file);
 	}
 	const final = (path) => path.replace(building, root);
-	const agents = files.slice(-live).map((file, n) => ({ pane_id: `p${n}`, workspace_id: "w1", tab_id: "t1", name: `synthetic-${n}`, agent: "pi", agent_status: "idle", cwd: "/synthetic/project", focused: false, agent_session: { kind: "path", agent: "pi", value: final(file) } }));
-	writeReplay(join(building, "herdr"), {
-		"version.txt": "herdr 0.0.0-perf-synthetic\n",
-		"session-list.json": { sessions: [{ name: "default", running: true }] },
-		"workspace-list.json": { result: { workspaces: [{ workspace_id: "w1", label: "synthetic" }] } },
-		"tab-list.json": { result: { tabs: [{ tab_id: "t1", workspace_id: "w1", label: "synthetic" }] } },
-		"agent-list.json": { result: { agents } },
+	const pis = files.slice(-live).map((file, n) => ({ id: `p${n}`, file: final(file) }));
+	writeReplay(join(building, "carrier"), {
+		identity: { carrier: "perf-replay", server: "perf-replay", version: "0.0.0-perf-synthetic", apiRevision: 1 },
+		layout: [{ id: "w1", label: "synthetic", windows: [{ id: "t1", label: "synthetic", targets: pis.map((p, n) => ({ id: p.id, label: `synthetic-${n}`, rect: null })) }] }],
+		targets: Object.fromEntries(pis.map((p) => [p.id, { status: { app: "pi", state: "idle" }, resume: { command: ["pi", "--session", p.file], app: "pi" } }])),
 	});
 	const home = join(building, "home-cold");
 	mkdirSync(home, { recursive: true, mode: 0o700 });
-	const host = { id: "synthetic", label: "synthetic", kind: "pi-local", herdrSession: "default", agentConfig: { agentDir: join(root, "sources", "0") }, env: { HERDR_BIN: join(root, "herdr", "herdr") } };
+	const host = { id: "synthetic", label: "synthetic", kind: "pi-local", agentConfig: { agentDir: join(root, "sources", "0"), carrierModule: join(root, "carrier", "replay-carrier.cjs") } };
 	writeFileSync(join(home, "hub.json"), `${JSON.stringify({ self: "synthetic", hosts: [host], models: { rarebitAsk: "anthropic/claude-sonnet-5-5" } }, null, 2)}\n`, { mode: 0o600 });
 	writeFileSync(join(home, "hub.token"), `${randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
 	const manifest = { id, kind: "synthetic", frozenAt, createdAt: new Date(frozenAt).toISOString(), copies: 0, sessions, entries, panes: live, filled: false };

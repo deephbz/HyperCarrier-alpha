@@ -1,51 +1,30 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
-import { build } from "vite";
-import { catchAllRoute } from "./catch-all-route.ts";
-import react from "@vitejs/plugin-react";
-// @ts-ignore: shared browser discovery is plain ESM.
-import { findChrome } from "../scripts/perf/browser.mjs";
+import { test } from "node:test";
+import type { WebSocketRoute } from "playwright";
+import { component, componentPage, src } from "./component-page.ts";
+import { ENGINE_NAMES, engineSkip } from "./engines.ts";
 
-// The real ThreadView and RarebitView with the real stylesheets in Chromium; only the hub is a script on the page's
+// The real ThreadView and RarebitView with the real stylesheets in Chromium and WebKit; only the hub is a script on the page's
 // WebSocket. A user message reads the same in the main transcript and in the Rarebit messages panel: one shared class
 // carries its colors (owner request, backlog "You" style).
 
-const web = fileURLToPath(new URL("../web", import.meta.url));
-const ORIGIN = "http://localhost";
 const HOST = { id: "devbox", link: "devbox#pi", label: "devbox", kind: "pi-local", status: "connected" };
 const THREAD = "pi:s1";
 
-async function componentBundle(): Promise<{ script: string; css: string }> {
-	const entry = join(web, "you-style-test-entry.js");
-	const result = await build({
-		configFile: false, root: web, logLevel: "silent", define: { "process.env.NODE_ENV": JSON.stringify("production") }, plugins: [react(), {
-			name: "you-style-test",
-			resolveId: (id) => id === entry ? `\0${entry}` : undefined,
-			load: (id) => id === `\0${entry}` ? `
-				import React from 'react';
-				import { createRoot } from 'react-dom/client';
-				import { ThreadView } from ${JSON.stringify(join(web, "src/components/ThreadView.tsx"))};
-				import { RarebitView } from ${JSON.stringify(join(web, "src/views/rarebit/View.tsx"))};
-				const threadId = window.THREAD;
-				const summary = { id: threadId, title: 'You style', createdAt: 0, updatedAt: 0, kind: 'thread', activity: 'idle', queued: 0, costUsd: 0 };
-				const h = React.createElement;
-				createRoot(document.getElementById('root')).render(h('div', { style: { display: 'flex', height: '600px' } },
-					h('div', { className: 'main-slot', style: { flex: 1, height: '600px' } },
-						h(ThreadView, { host: 'devbox', threadId, summary, models: [], panel: undefined, setPanel() {} })),
-					h('div', { style: { flex: 1, height: '600px', overflow: 'auto' } }, h(RarebitView, { host: 'devbox', threadId }))));
-			` : undefined,
-		}],
-		build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, formats: ["iife"], name: "YouStyleTest" } },
-	});
-	const output = (Array.isArray(result) ? result[0]! : result) as { output: { type: string; fileName: string; code?: string; source?: string | Uint8Array }[] };
-	const css = output.output.filter((item) => item.fileName.endsWith(".css")).map((item) => String(item.source)).join("\n");
-	return { script: output.output.find((item) => item.type === "chunk")!.code!, css };
-}
+const YOU = component("you-style", `
+	import React from 'react';
+	import { createRoot } from 'react-dom/client';
+	import { ThreadView } from ${src("components/ThreadView.tsx")};
+	import { RarebitView } from ${src("views/rarebit/View.tsx")};
+	const threadId = window.THREAD;
+	const summary = { id: threadId, title: 'You style', createdAt: 0, updatedAt: 0, kind: 'thread', activity: 'idle', queued: 0, costUsd: 0 };
+	const h = React.createElement;
+	createRoot(document.getElementById('root')).render(h('div', { style: { display: 'flex', height: '600px' } },
+		h('div', { className: 'main-slot', style: { flex: 1, height: '600px' } },
+			h(ThreadView, { host: 'devbox', threadId, summary, models: [], panel: undefined, setPanel() {} })),
+		h('div', { style: { flex: 1, height: '600px', overflow: 'auto' } }, h(RarebitView, { host: 'devbox', threadId }))));
+`);
 
 const thread = { conversationId: "s1", hiddenBefore: false, entries: [
 	{ id: "e0", kind: "user", text: "Question", images: 0, ts: 0 },
@@ -58,26 +37,10 @@ const rarebit = {
 	diagnosis: { session: kinds, live: kinds, entries: 2, ms: 1 }, selector: "default", revision: 1, more: false, sourceVersion: "v1",
 };
 
-let chrome: ReturnType<typeof chromium.launch> | undefined;
-let bundle: ReturnType<typeof componentBundle> | undefined;
-after(async () => { await (await chrome)?.close(); });
-
 const side = { id: "side-1", at: "2026-10-25T00:00:02.000Z", count: 2, included: 2, omittedChars: 0, revision: 1, model: "test/model", turns: [{ question: "Side question", answer: "Side answer." }] };
 
-test("You style: a user message has the same colors in the transcript and the Rarebit messages panel", async (t) => {
-	const { script, css: bundled } = await (bundle ??= componentBundle());
-	const browser = await (chrome ??= chromium.launch({ headless: true, executablePath: findChrome() }));
-	const page = await browser.newPage({ viewport: { width: 1400, height: 700 } });
-	t.after(() => page.context().close());
-	page.setDefaultTimeout(5000);
-	const css = readFileSync(join(web, "src/styles.css"), "utf8");
-	await catchAllRoute(page, ORIGIN, (route) => {
-		const url = new URL(route.request().url());
-		if (url.pathname === "/component.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: script });
-		if (url.pathname === "/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<meta charset="utf-8"><style>${css}\n${bundled}</style><div id="root"></div><script>window.THREAD = ${JSON.stringify(THREAD)}</script><script src="/component.js"></script>` });
-		return route.abort();
-	});
-	await page.routeWebSocket("**/ws", (client) => {
+for (const engine of ENGINE_NAMES) test(`You style (${engine}): a user message has the same colors in the transcript and the Rarebit messages panel`, { skip: engineSkip(engine) }, async (t) => {
+	const hub = (client: WebSocketRoute) => {
 		const send = (frame: unknown) => client.send(JSON.stringify(frame));
 		send({ t: "hosts", hosts: [HOST] });
 		client.onMessage((message) => {
@@ -88,8 +51,8 @@ test("You style: a user message has the same colors in the transcript and the Ra
 			} else if (frame.t === "req" && frame.op === "view.rarebit.ask") send({ t: "res", id: frame.id, ok: true, value: { side } });
 			else if (frame.t === "req" || frame.t === "hub") send({ t: "res", id: frame.id, ok: false, error: { code: "unsupported", message: "not in this test" } });
 		});
-	});
-	await page.goto(`${ORIGIN}/`);
+	};
+	const { page } = await componentPage(t, { engine, serve: YOU, timeout: 5000, navigation: 5000, context: { viewport: { width: 1400, height: 700 } }, globals: { THREAD }, hub });
 	await page.locator(".msg.user[data-entry=e0]").waitFor();
 	await page.locator(".rb-message[data-rarebit=e0]").waitFor();
 	// Only user messages carry the shared class: never an assistant entry, a stop, or a side answer.

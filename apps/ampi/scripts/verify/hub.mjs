@@ -83,7 +83,7 @@ export async function launch({ runId = `run-${new Date().toISOString().replace(/
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const home = join(run, 'home'), demo = join(run, 'demo'), log = join(run, `hub-${attempt}.log`);
     mkdirSync(join(home, '.ampi'), { recursive: true });
-    const env = { ...process.env, PATH: refusingPath(join(run, 'bin'), process.env.PATH), HOME: home, AMPI_HOME: join(home, '.ampi'), AMPI_HUB_CONFIG: join(home, '.ampi/hub.json'), PI_CODING_AGENT_DIR: join(demo, 'agent'), DEMO_DIR: demo, PORT: '0', DEMO_LIFETIME: lifetime, DEMO_OWNER_FD: lifetime === 'owner' ? '3' : '' };
+    const env = { ...process.env, PATH: refusingPath(join(run, 'bin'), process.env.PATH), REX_BIN: join(run, 'bin', 'rex'), HOME: home, AMPI_HOME: join(home, '.ampi'), AMPI_HUB_CONFIG: join(home, '.ampi/hub.json'), PI_CODING_AGENT_DIR: join(demo, 'agent'), DEMO_DIR: demo, PORT: '0', DEMO_LIFETIME: lifetime, DEMO_OWNER_FD: lifetime === 'owner' ? '3' : '' };
     const out = openSync(log, 'a');
     const child = spawn(process.execPath, ['scripts/pi-demo.ts'], { cwd: app, detached: true, env, stdio: ['ignore', out, out, lifetime === 'owner' ? 'pipe' : 'ignore'] });
     child.stdio[3]?.unref();
@@ -101,7 +101,7 @@ export async function launch({ runId = `run-${new Date().toISOString().replace(/
     writeFileSync(join(run, 'hub.key'), match[2], { mode: 0o600 });
     const state = { schema: 'ampi-verify-hub/1', runId, run, proof, pid: child.pid, port, origin: `http://127.0.0.1:${port}`, home, demo, log, revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: app, encoding: 'utf8' }).trim(), startedAt: new Date().toISOString() };
     writeFileSync(join(run, 'hub.json'), JSON.stringify(state, null, 2) + '\n');
-    // Confirm fixture Herdr presence after receipt seeding; the doctor stays one-shot.
+    // Confirm the Host agent reads the fake carrier after receipt seeding; the doctor stays one-shot.
     const hostWait = Date.now();
     while (Date.now() - hostWait < 20_000 && !(await hostConnected(state))) await sleep(100);
     while (Date.now() - hostWait < 30_000 && !(await fixtureLeadLive(state))) await sleep(250);
@@ -117,9 +117,9 @@ async function hostConnected(state) {
   } catch { return false; }
 }
 
-// The fixture lead is live in its fake Herdr pane (w1:p1, scripts/pi-demo.ts) only when the Host agent reads the
-// fake Herdr. Any other Herdr leaves it without that pane, so a wrong Herdr fails the doctor once instead of
-// failing every journey.
+// The fixture lead is live in its fake carrier target (w1:p1, scripts/pi-demo.ts) only when the Host agent reads
+// the fake carrier. Any other carrier leaves it without that target, so a wrong carrier fails the doctor once
+// instead of failing every journey.
 async function fixtureLeadLive(state) {
   try {
     const lead = (await threadsSnapshot({ port: state.port, host: 'devbox', auth: { bearer: keyOf(state) }, timeoutMs: 3000 })).find(t => t.id === 'pi:sess-lead');
@@ -161,7 +161,7 @@ export async function doctor(state) {
     check('hub holds our key', health.proof === proof, 'health proof matches hub.key');
     const hosts = (health.hosts ?? []).map(h => `${h.id}:${h.status}`);
     check('demo Host connected', hosts.includes('devbox:connected'), hosts.join(', ') || 'no hosts');
-    check('fixture Herdr read', await fixtureLeadLive(state), 'pi:sess-lead live in fake Herdr pane w1:p1; otherwise the Host agent may read another Herdr');
+    check('fixture carrier read', await fixtureLeadLive(state), 'pi:sess-lead live in fake carrier target w1:p1; otherwise the Host agent may read another carrier');
     const index = await fetch(`${state.origin}/`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(5000) });
     check('web app served', index.ok && (await index.text()).includes('<div id="root"'), `GET / ${index.status}`);
   } catch (error) { check('hub answers', false, error.message); }
@@ -216,12 +216,12 @@ export function tieToProcess(state, onSignal = () => {}) {
 }
 
 /**
- * The hub must never reach the owner's Herdr: a `herdr` in `dir` that refuses every call comes first on `path`.
- * Every other tool on `path` stays reachable.
+ * The hub must never reach the owner's carrier or Pi: a `rex` and a `pi` in `dir` that refuse every call come first
+ * on `path` (the hub also sets REX_BIN to that `rex`). Every other tool on `path` stays reachable.
  */
 export function refusingPath(dir, path = '') {
   mkdirSync(dir, { recursive: true });
-  for (const tool of ['herdr', 'pi']) writeFileSync(join(dir, tool), `#!/bin/sh\necho "verify hub: ${tool} on PATH is refused; the demo uses offline stand-ins" >&2\nexit 1\n`, { mode: 0o755 });
+  for (const tool of ['rex', 'pi']) writeFileSync(join(dir, tool), `#!/bin/sh\necho "verify hub: ${tool} on PATH is refused; the demo uses offline stand-ins" >&2\nexit 1\n`, { mode: 0o755 });
   return path ? `${dir}${delimiter}${path}` : dir;
 }
 

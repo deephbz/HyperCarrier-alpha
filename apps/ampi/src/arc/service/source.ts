@@ -7,7 +7,6 @@ import { join, dirname } from "node:path";
 import { selectRarebits } from "@hypercarrier/rarebit/core";
 import { selectTierB, OWNER_SELECTOR_VERSION } from "../../pi/rarebit-selection.ts";
 import type { PiReaderEntry } from "../../pi/views/types.ts";
-// @ts-ignore: the published reader is plain ESM.
 import { openPiSessionRange } from "../../../../trace-analytics/src/sources/transcript-range.mjs";
 import { fingerprint, type SourcePort, type SourceSnapshot, type ArcItem, type ArcEntry } from "../core/index.ts";
 import { sourceVerification, sourceStamp, stampKey, type SourceStamp, type SourceVerificationState, type VerificationSettings } from "./source-verification.ts";
@@ -204,7 +203,7 @@ export function piSource(options: {
     let proof = proofs.get(file);
     if (!proof) {
      const reader = openPiSessionRange(file, { host: "source", indexPath: index(file) });
-     try { proof = { cursor: reader.startVerification(), stamp: sourceStamp(await stat(file)), version: reader.info().version }; proofs.set(file, proof); }
+     try { proof = { cursor: reader.startVerification(), stamp: sourceStamp(await stat(file)), version: reader.info().version! }; proofs.set(file, proof); }
      finally { reader.close(); }
     }
     if (closed || signal?.aborted || reads.has(file)) { ledger.reconcile(charge, 0); return false; }

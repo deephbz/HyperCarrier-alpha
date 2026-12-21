@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer, type ViteDevServer } from "vite";
 import type { HostState } from "../src/shared/hosts.ts";
 import type { ThreadSummary } from "../src/shared/protocol.ts";
+import { stubForTest } from "./globals.ts";
 
 type Notice = { title: string; body: string; host: string; threadId: string };
 
@@ -125,26 +126,19 @@ test("needs you: Overview groups only the asks of threads that need the owner; a
 	assert.match(closed, /Needs you <span class="hint">0<\/span>/);
 });
 
-test("needs you: the macOS shell gets the thread tag, so a later Needs you replaces Finished there too", () => {
+test("needs you: the macOS shell gets the thread tag, so a later Needs you replaces Finished there too", (t) => {
 	const posted: unknown[] = [];
-	Object.assign(globalThis, { webkit: { messageHandlers: { ampi: { postMessage: (m: unknown) => posted.push(m) } } } });
-	try {
-		notify("Finished: Worker", "devbox · Done.", "devbox", "tree-a.7");
-		notify("Needs you: Worker", "devbox · Arc: 1 need you", "devbox", "tree-a.7");
-	} finally {
-		delete (globalThis as { webkit?: unknown }).webkit;
-	}
+	// The shell's bridge on the page's window, for this test only (test/globals.ts).
+	stubForTest(t, { window: globalThis, webkit: { messageHandlers: { ampi: { postMessage: (m: unknown) => posted.push(m) } } } });
+	notify("Finished: Worker", "devbox · Done.", "devbox", "tree-a.7");
+	notify("Needs you: Worker", "devbox · Arc: 1 need you", "devbox", "tree-a.7");
 	assert.deepEqual(posted.map((m) => (m as { tag?: string }).tag), ["devbox|tree-a.7", "devbox|tree-a.7"]);
 });
 
-test("needs you: a notification opens the Session's one route, which names the Host by Host ID", () => {
+test("needs you: a notification opens the Session's one route, which names the Host by Host ID", (t) => {
 	const posted: unknown[] = [];
-	Object.assign(globalThis, { webkit: { messageHandlers: { ampi: { postMessage: (m: unknown) => posted.push(m) } } } });
-	try {
-		notify("Needs you: lead", "devbox · asks", "devbox#pi", "pi:sess-a");
-	} finally {
-		delete (globalThis as { webkit?: unknown }).webkit;
-	}
+	stubForTest(t, { window: globalThis, webkit: { messageHandlers: { ampi: { postMessage: (m: unknown) => posted.push(m) } } } });
+	notify("Needs you: lead", "devbox · asks", "devbox#pi", "pi:sess-a");
 	assert.equal((posted[0] as { route?: string }).route, util.href.thread("devbox", "pi:sess-a"));
 	assert.equal((posted[0] as { route?: string }).route, "#/h/devbox/t/pi%3Asess-a");
 });

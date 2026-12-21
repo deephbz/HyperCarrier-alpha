@@ -1,7 +1,7 @@
 // A demo hub for building and screenshotting the one GUI without a real Host (docs/one-gui-views.md, "Demo").
-// One Pi Host on this machine, fed by a fake Herdr, a fake Pi Team Bright observation module, and synthetic Pi
+// One Pi Host on this machine, fed by a fake terminal carrier (test/fake-carrier.cjs), a fake Pi Team Bright observation module, and synthetic Pi
 // Sessions spread over three days: two Teams, a 600-turn Session, compactions, a terminal error, long and non-Latin
-// titles, a Session outside Herdr, and a pane waiting for input. Everything is synthetic; nothing reads real logs.
+// titles, a Session outside any carrier pane, and a pane waiting for input. Everything is synthetic; nothing reads real logs.
 //
 //   DEMO_LIFETIME=manual node apps/ampi/scripts/pi-demo.ts  # interactive; data under $TMPDIR/ampi-pi-demo
 //   DEMO_LIFETIME=manual PORT=7881 DEMO_DIR=/tmp/x node apps/ampi/scripts/pi-demo.ts
@@ -10,7 +10,7 @@
 // Views extend the data through scripts/demo/index.ts (one function per view), not by editing the base Sessions.
 
 import "./stdio-sync.cjs";
-import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { ownerAlive, ownerGone, processIdentity } from "./process-owner.cjs";
 import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -18,13 +18,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hub } from "../src/hub/hub.ts";
 import { maintainHost } from "../src/arc/service/client.ts";
-import { FAKE_HERDR } from "../test/pi-fixtures.ts";
+import { carrierConfig, carrierEnv } from "../test/pi-fixtures.ts";
 import { DEMO_EXTENSIONS } from "./demo/index.ts";
 import { demoDataMode } from "./demo/data/modes.ts";
 import { contentArcSeed, demoFixtures, pruneDemoSessions, writeContentSessions } from "./demo/data/registry.ts";
 import { seedDemoArcs } from "./demo/cos.ts";
 import { writeDemoSessions, type DemoSession } from "./demo/sessions.ts";
-// @ts-ignore: a plain ESM script without types
 import { webDistCurrent } from "./web-inputs.mjs";
 
 // The hub serves web/dist as it is, so a stale build would show old UI in screenshots and verify runs.
@@ -86,11 +85,9 @@ const agent = (pane: string, ws: string, tab: string, s: DemoSession, status = "
 	pane_id: pane,
 	workspace_id: ws,
 	tab_id: tab,
-	name: pane,
-	terminal_title_stripped: title,
+	label: title,
 	cwd: s.cwd,
 	agent_status: status,
-	focused: false,
 	agent: "pi",
 	agent_session: { kind: "path", agent: "pi", value: s.file },
 });
@@ -123,9 +120,6 @@ writeFileSync(
 	}),
 );
 mkdirSync(join(agentDir, "sessions", "--work-new--"), { recursive: true });
-const herdr = join(dir, "herdr");
-writeFileSync(herdr, FAKE_HERDR);
-chmodSync(herdr, 0o755);
 
 const membership = (pane: string, sess: DemoSession, team: string, member: string, role: "lead" | "teammate") => ({
 	membershipId: `m-${team}-${member}`,
@@ -133,7 +127,7 @@ const membership = (pane: string, sess: DemoSession, team: string, member: strin
 	memberName: member,
 	coordinationRole: role,
 	lifecycle: { state: "current" },
-	terminalTarget: { backend: "herdr", kind: "pane", targetId: pane },
+	terminalTarget: { backend: "rex", kind: "block", targetId: pane },
 	session: { kind: "pi-jsonl-path", locator: sess.file },
 	issues: [],
 });
@@ -174,8 +168,8 @@ const hub = new Hub(
 				...(process.env.AMPI_DEMO_RECENT_MS ? { recentMs: Number(process.env.AMPI_DEMO_RECENT_MS) } : {}),
 				// One offline stand-in model for every view: Chief of Staff's answers JSON prompts, Rarebit's the rest.
 				askCommand: [process.execPath, join(dir, "cos-model.cjs")],
-				agentConfig: { agentDir, pollMs: 100, discoverMs: 1000, teams: true, teamsMs: 2000, ptbObservation: ptb },
-				env: { HOME: dir, PI_BIN: join(dir, "cos-model.cjs"), HERDR_BIN: herdr, FAKE_HERDR_STATE: join(dir, "state.json"), FAKE_HERDR_LOG: join(dir, "calls.jsonl") },
+				agentConfig: { agentDir, pollMs: 100, discoverMs: 1000, teams: true, teamsMs: 2000, ptbObservation: ptb, ...carrierConfig },
+				env: { HOME: dir, PI_BIN: join(dir, "cos-model.cjs"), ...carrierEnv(dir) },
 			},
 		],
 		// Helper models have no built-in default; the offline stand-in answers whatever they name.

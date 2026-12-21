@@ -7,7 +7,6 @@ import { loadBudget, PAGE_LOAD_MS } from "./page-load.ts";
 import { catchAllRoute } from "./catch-all-route.ts";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
-// @ts-ignore: shared browser discovery is plain ESM.
 import { findChrome } from "../scripts/perf/browser.mjs";
 
 // The scroll tests' page: the real ThreadView with the real stylesheet in Chromium or WebKit; only the hub is a script

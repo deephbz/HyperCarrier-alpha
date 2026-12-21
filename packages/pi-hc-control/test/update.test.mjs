@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createSelfUpdate } from "../src/update.ts";
+import { createSelfUpdate, updateTimingFromEnv } from "../src/update.ts";
 
 const OLD = { id: "old000000000", order: 1, line: "stable" };
 const NEW = { id: "new000000000", order: 2, line: "stable" };
@@ -169,4 +169,27 @@ test("guard (f): a status-triggered check waits a random 0 to jitterMs", async (
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.deepEqual(reloads, [NEW.id]);
   assert.ok(Date.now() - started >= 150);
+});
+
+test("HC_CONTROL_UPDATE_TIMING sets quiet, stable and jitter under the test marker; any malformed value keeps the defaults", () => {
+  const test = (/** @type {string | undefined} */ value) => updateTimingFromEnv({ HC_CONTROL_TEST_MODE: "1", HC_CONTROL_UPDATE_TIMING: value });
+  assert.deepEqual(test("200,50,0"), { quietMs: 200, stableMs: 50, jitterMs: 0 });
+  assert.deepEqual(test(" 1, 2 ,3"), { quietMs: 1, stableMs: 2, jitterMs: 3 });
+  assert.deepEqual(test("2147483647,0,0"), { quietMs: 2147483647, stableMs: 0, jitterMs: 0 }, "the largest delay a Node timer keeps");
+  for (const value of [undefined, "", "200,50", "200,50,0,1", "200,-1,0", "a,b,c", "1.5,2,3", "200,,0"])
+    assert.deepEqual(test(value), {}, String(value));
+});
+
+// A Node timer above 2^31-1 ms overflows and fires after 1 ms, so a huge quiet window would reload at once.
+test("HC_CONTROL_UPDATE_TIMING above Node's timer range keeps the defaults", () => {
+  for (const value of ["2147483648,50,0", "200,99999999999999999999,0", "200,50,1e3", `${"9".repeat(400)},0,0`])
+    assert.deepEqual(updateTimingFromEnv({ HC_CONTROL_TEST_MODE: "1", HC_CONTROL_UPDATE_TIMING: value }), {}, value.slice(0, 40));
+});
+
+// A live Pi that inherits the variable must keep the 30 s, 2 s and 5 s defaults: `0,0,0` would reload every Session at once.
+test("without HC_CONTROL_TEST_MODE=1, HC_CONTROL_UPDATE_TIMING is ignored and the defaults hold", () => {
+  for (const marker of [undefined, "", "0", "true", "yes"])
+    for (const value of ["0,0,0", "200,50,0"])
+      assert.deepEqual(updateTimingFromEnv({ HC_CONTROL_TEST_MODE: marker, HC_CONTROL_UPDATE_TIMING: value }), {}, `${marker} ${value}`);
+  assert.deepEqual(updateTimingFromEnv({}), {});
 });

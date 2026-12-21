@@ -7,7 +7,7 @@ import { Hub } from "../src/hub/hub.ts";
 import type { RarebitValue } from "../src/pi/views/rarebit.ts";
 import type { RarebitFailure, RarebitSide } from "../src/shared/rarebit.ts";
 import { Browser } from "./helpers.ts";
-import { fixture } from "./pi-fixtures.ts";
+import { carrierConfig, carrierEnv, fixture } from "./pi-fixtures.ts";
 
 const TOKEN = "e".repeat(64);
 const line = (o: unknown) => `${JSON.stringify(o)}\n`;
@@ -27,8 +27,8 @@ async function setup(t: { after: (fn: () => unknown) => void }, text = "Hello") 
 	const hub = new Hub({ hosts: [{
 		id: "synthetic-host", label: "synthetic-host", kind: "pi-local", cacheDir: join(f.dir, "cache"),
 		askCommand: [process.execPath, "-e", `let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{if(/Question: "fail"/.test(s))process.exit(3);console.log(s);});`],
-		agentConfig: { agentDir: f.agentDir, teams: false, pollMs: 30, discoverMs: 150 },
-		env: { HOME: f.dir, HERDR_BIN: join(f.dir, "herdr"), FAKE_HERDR_STATE: join(f.dir, "state.json"), FAKE_HERDR_LOG: join(f.dir, "calls.jsonl") },
+		agentConfig: { agentDir: f.agentDir, teams: false, pollMs: 30, discoverMs: 150, ...carrierConfig },
+		env: { HOME: f.dir, ...carrierEnv(f.dir) },
 	}] }, { token: TOKEN });
 	const port = await hub.listen(0);
 	const browser = await Browser.open(port, undefined, `ampi_k_${port}=${TOKEN}`);
@@ -95,7 +95,7 @@ test("Rarebit side ask freezes evidence for follow-ups, keeps failures inline, b
 	const fresh = (await req("ask", { question: "new snapshot", model: "synthetic/model" })).side as RarebitSide;
 	assert.notEqual(fresh.id, small.id);
 	assert.ok(fresh.turns[0]!.answer!.includes("not in the frozen snapshot"));
-	assert.deepEqual(f.herdrCalls(), []);
+	assert.deepEqual(f.carrierCalls(), []);
 });
 
 test("Rarebit recovers from read failures on the next Session revision without a refresh", async (t) => {

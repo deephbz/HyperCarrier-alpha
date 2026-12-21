@@ -1,14 +1,18 @@
 import "./bound.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { stubForTest, stubGlobals } from "./globals.ts";
 
 // touch-axis.ts: one axis decision per touch drag for the drawer swipe and the reader's scroll inputs. A fake window
 // carries touch-shaped events. The import has no effect: tests that stub `window` as a bare object import it too.
-(globalThis as { window?: unknown }).window = globalThis;
+// `window` is a stub only while this file's code runs (test/globals.ts): files can share one process.
+const restoreImport = stubGlobals({ window: globalThis });
 const { installTouchAxis, lockAxis, onAxisLock, onDetachedTouch, touchAxis } = await import("../web/src/touch-axis.ts");
+restoreImport();
 const target = new EventTarget();
-(globalThis as { window?: EventTarget }).window = target;
+const restoreInstall = stubGlobals({ window: target });
 const uninstall = installTouchAxis();
+restoreInstall();
 
 function fire(type: string, ...points: [number, number][]) {
 	fireAt(target, undefined, type, ...points);
@@ -23,7 +27,8 @@ function fireAt(at: EventTarget, start: EventTarget | undefined, type: string, .
 	at.dispatchEvent(event);
 }
 
-test("the lock waits for 10 px, then takes x only for a mostly sideways drag", () => {
+test("the lock waits for 10 px, then takes x only for a mostly sideways drag", (t) => {
+	stubForTest(t, { window: target });
 	assert.equal(lockAxis(6, 6), "pending");
 	assert.equal(lockAxis(16, 10), "x");
 	assert.equal(lockAxis(15, 10), "y", "|dx| = 1.5·|dy| is no sideways drag");
@@ -31,7 +36,8 @@ test("the lock waits for 10 px, then takes x only for a mostly sideways drag", (
 	assert.equal(lockAxis(0, -12), "y");
 });
 
-test("a drag holds its axis until the finger lifts, and the lock reports once", () => {
+test("a drag holds its axis until the finger lifts, and the lock reports once", (t) => {
+	stubForTest(t, { window: target });
 	const locks: string[] = [];
 	const unbind = onAxisLock((_event, axis) => locks.push(axis));
 	assert.equal(touchAxis(), "y", "no drag reads as today's reader input");
@@ -53,7 +59,8 @@ test("a drag holds its axis until the finger lifts, and the lock reports once", 
 	unbind();
 });
 
-test("a second install only counts; the last uninstall stops the axis", () => {
+test("a second install only counts; the last uninstall stops the axis", (t) => {
+	stubForTest(t, { window: target });
 	const second = installTouchAxis();
 	second();
 	second();
@@ -66,14 +73,16 @@ test("a second install only counts; the last uninstall stops the axis", () => {
 	installTouchAxis();
 });
 
-test("a second finger makes the drag a pinch: reader input, no sideways drag", () => {
+test("a second finger makes the drag a pinch: reader input, no sideways drag", (t) => {
+	stubForTest(t, { window: target });
 	fire("touchstart", [100, 100]);
 	fire("touchstart", [100, 100], [200, 200]);
 	assert.equal(touchAxis(), "y");
 	fire("touchend");
 });
 
-test("a drag whose start target leaves the document keeps its axis and reaches the detached listeners", () => {
+test("a drag whose start target leaves the document keeps its axis and reaches the detached listeners", (t) => {
+	stubForTest(t, { window: target });
 	// A connected start target's events reach window; a detached one's reach only the node (a render replaced it).
 	const node = Object.assign(new EventTarget(), { isConnected: true });
 	const seen: string[] = [];

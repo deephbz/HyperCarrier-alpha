@@ -139,7 +139,7 @@ Fixtures live outside Git under `~/.cache/ampi-perf/fixtures/<id>/`:
 ```
 manifest.json        id, kind, frozenAt, copies, fill stats
 sources/<n>/sessions frozen Session roots (sources/0 is the agent dir)
-herdr/               replay of recorded read-only Herdr answers; other verbs fail
+carrier/             read-only carrier replay (replay-carrier.cjs); writes are refused
 home-cold/           AmPi home without a working set (scenario index)
 home/                AmPi home after the fill (all other scenarios)
 ```
@@ -148,8 +148,9 @@ home/                AmPi home after the fill (all other scenarios)
   `/tmp/ampi-startup-port-home-final`) and the Session roots in its index.
   The Host ID is pinned as `self`, because the cache directory name derives
   from it. SSH Hosts and their caches are dropped, so a run never reads live
-  remote data. Index keys point at the frozen copies. Herdr answers are
-  recorded once. Known gap: PTB settings are not copied, so the fixture has no
+  remote data. Index keys point at the frozen copies. The carrier's reads
+  (layout, program status, frozen Session paths) are recorded once; a resume
+  command is never stored, only its frozen `--session` path. Known gap: PTB settings are not copied, so the fixture has no
   PTB Teams.
 - `synthetic` generates 40 Sessions with 200 entries each, 4 of them live.
   It is small enough for sub-second hubs and tests.

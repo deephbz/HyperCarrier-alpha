@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { IMAGE_LIMITS } from "@hypercarrier/pi-hc-control/control";
 import type { WebSocketRoute } from "playwright";
-// @ts-ignore plain ESM synthetic protocol projection.
 import { routeFixture } from "../scripts/ux/fixtures.mjs";
 import { ENGINES, open, eventually, sidesSettled } from "./resize-edges-fixture.ts";
 import { engineSkip } from "./engines.ts";

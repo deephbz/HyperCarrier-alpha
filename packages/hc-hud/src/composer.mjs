@@ -31,7 +31,7 @@ export function collectNative(ctx, pi, footerData, env = process.env, usage = ct
   const manager = ctx.sessionManager;
   return {
     cwd: displayCwd(manager.getCwd()), branch: footerData.getGitBranch(),
-    session, multiplexer: Boolean(env.TMUX || env.HERDR_ENV),
+    session, multiplexer: Boolean(env.TMUX || env.HERDR_ENV || env.REX_BLOCK),
     model: ctx.model ? { ...ctx.model, thinking: pi.getThinkingLevel() } : undefined,
     context: { used: usage?.tokens ?? null, limit: usage?.contextWindow ?? ctx.model?.contextWindow ?? 1 },
     statuses: footerData.getExtensionStatuses(),

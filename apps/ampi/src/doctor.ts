@@ -9,9 +9,8 @@ import { promisify } from "node:util";
 import { hubConfigPath, hubProof, loadHubConfig } from "./hub/hub.ts";
 import { hubOwner, readHubToken } from "./hub/home.ts";
 import { ampiHome } from "./shared/home.ts";
-import { DURABLE_RELEASE, type SkippedHost } from "./shared/protocol.ts";
+import { DURABLE_FROZEN, DURABLE_HOST_CLEAR, type SkippedHost } from "./shared/protocol.ts";
 import { buildId } from "./shared/build.ts";
-// @ts-ignore: a plain ESM script without types
 import { webDistCurrent } from "../scripts/web-inputs.mjs";
 
 const run = promisify(execFile);
@@ -53,21 +52,31 @@ export function webBuild(): { ok: boolean; detail: string } {
 }
 
 /**
- * What this hub skips in a shared AMPI_HOME: hub.json rows of durable Hosts and durable threads. The durable release
- * serves them, so doctor says it (the window also names skipped Hosts).
+ * What this hub skips in a shared AMPI_HOME: hub.json rows of durable Hosts and durable threads. The durable line is
+ * frozen, so doctor says what happened to them (DURABLE_FROZEN; the window also names skipped Hosts), and each note
+ * names the action that clears it.
  */
+/** `value` as one POSIX shell word: single quotes, with each single quote written as '\\''. */
+const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
 export function configNotes(home: string, skipped: readonly SkippedHost[]): { what: string; fix: string }[] {
 	const notes: { what: string; fix: string }[] = [];
 	if (skipped.length)
 		notes.push({
 			what: `hub.json lists durable Host${skipped.length === 1 ? "" : "s"} ${skipped.map((host) => `${host.label} (${host.kind})`).join(", ")}; this hub serves Pi Hosts only and skips them`,
-			fix: `${DURABLE_RELEASE} Otherwise remove the rows from hub.json.`,
+			fix: `${DURABLE_FROZEN} ${DURABLE_HOST_CLEAR}`,
 		});
 	let threads = 0;
 	try {
 		threads = readdirSync(join(home, "threads")).length;
 	} catch {}
-	if (threads > 0) notes.push({ what: `${threads} durable thread${threads === 1 ? "" : "s"} in ${join(home, "threads")}; this hub does not show them`, fix: DURABLE_RELEASE });
+	// The note names the move that clears it. release/durable reads the threads directory, so the move waits for that need.
+	// The destination is fresh, so mv renames instead of nesting into an older archive, and each path is shell-quoted.
+	const dir = join(home, "threads");
+	let archive = join(home, "threads-archive");
+	for (let n = 2; existsSync(archive); n++) archive = join(home, `threads-archive-${n}`);
+	const clear = `When you no longer need them in release/durable, archive them to clear this message: mv ${shellQuote(dir)} ${shellQuote(archive)}`;
+	if (threads > 0) notes.push({ what: `${threads} durable thread${threads === 1 ? "" : "s"} in ${dir}; this hub does not show them`, fix: `${DURABLE_FROZEN} ${clear}` });
 	return notes;
 }
 

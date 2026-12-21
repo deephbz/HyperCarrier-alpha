@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-// @ts-ignore: the perf scripts are plain ESM.
 import { acquireRunLock } from "../scripts/perf/lock.mjs";
 
 const run = fileURLToPath(new URL("../scripts/verify/run.mjs", import.meta.url));

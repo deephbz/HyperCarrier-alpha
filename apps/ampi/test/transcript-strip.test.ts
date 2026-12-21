@@ -9,7 +9,6 @@ import { loadBudget } from "./page-load.ts";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
 import { ENGINES, entries, frames, view, type Engine } from "./thread-scroll-fixture.ts";
-// @ts-ignore: shared browser discovery is plain ESM.
 import { findChrome } from "../scripts/perf/browser.mjs";
 import { engineSkip } from "./engines.ts";
 import { catchAllRoute } from "./catch-all-route.ts";

@@ -48,15 +48,18 @@ export function HostSetupDialog({ onClose }: { onClose: () => void }) {
 	);
 }
 
-/** The ⌘K palette's two searches: Session names and titles (local), or prose in retained copies (each Host's `sessions.search`). */
-type PaletteScope = "sessions" | "prose";
+/**
+ * The ⌘K palette's two searches: Session names and titles (local), or prose in retained copies (each Host's `sessions.search`).
+ * ⌘K reopens the last scope; a caller that names a scope, such as a pin's Find, opens that one.
+ */
+export type PaletteScope = "sessions" | "prose";
 let lastScope: PaletteScope = "sessions";
 const SCOPES = [["sessions", "Sessions"], ["prose", "Prose"]] as const;
 
-export function Palette({ data, onClose, query = "", onQuery }: { data: HostThreads[]; onClose: () => void; query?: string; onQuery?: (query: string) => void }) {
+export function Palette({ data, onClose, query = "", onQuery, scope: opened }: { data: HostThreads[]; onClose: () => void; query?: string; onQuery?: (query: string) => void; scope?: PaletteScope }) {
 	const [q, setQState] = useState(query);
 	const setQ = (value: string) => { setQState(value); onQuery?.(value); };
-	const [scope, setScopeState] = useState(lastScope);
+	const [scope, setScopeState] = useState(() => (lastScope = opened ?? lastScope));
 	const setScope = (next: PaletteScope) => { lastScope = next; setScopeState(next); setIndex(0); };
 	const [index, setIndex] = useState(0);
 	const sessions = useMemo(() => paletteSessions(data, q), [data, q]);
