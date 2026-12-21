@@ -1,0 +1,24 @@
+/* Small rosters stay inline. Large rosters scroll only when opened. */
+.team { color: var(--ampi-text); border-bottom: 1px solid var(--ampi-line); }
+.team strong { font-size: 0.9375rem; }
+.line, .team li, .inline { display: flex; gap: 0 0.75rem; align-items: center; }
+.line, .inline { flex-wrap: wrap; }
+.line { min-height: 2.75rem; }
+.line > button, .inline { margin-inline-start: auto; }
+.team small { color: var(--ampi-muted); font-size: 0.75rem; }
+.team ul { list-style: none; margin-block: 0; padding: 0; }
+.team li { justify-content: space-between; min-width: 0; overflow-wrap: anywhere; }
+.team li[aria-current] { font-weight: 600; border-inline-start: 0.1875rem solid var(--ampi-accent); padding-inline-start: 0.375rem; }
+.team li small { white-space: nowrap; }
+.team button { color: var(--ampi-accent); cursor: pointer; text-align: start; min-height: 2.75rem; }
+.team li button { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.inline li { gap: 0.375rem; }
+.inline bdi, .current bdi { display: inline-block; vertical-align: bottom; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.current { font-size: .9em; padding-bottom: 0.5rem; }
+.team input {
+  width: 100%; box-sizing: border-box; color: inherit; font: inherit; font-size: max(16px, 1em);
+  background: var(--ampi-surface); border: 1px solid var(--ampi-line); border-radius: 0.375rem; padding: 0.5rem;
+}
+.results { max-height: min(32vh, 16rem); overflow: auto; padding: 0.25rem; }
+.results li + li { border-top: 1px solid var(--ampi-line); }
+.team li button.read { flex: none; color: var(--ampi-muted); font-size: 0.8125rem; padding-inline: 0.375rem; }

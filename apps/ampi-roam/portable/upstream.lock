@@ -1,0 +1,4 @@
+# Purpose: immutable upstream source used by the portable local Pi Roam CLI.
+# Scope: source archive fetched from the public upstream GitHub repository.
+UPSTREAM_COMMIT=b807b284b354aaff3b7a8b618d44007cc74d7a50
+UPSTREAM_SHA256=0e43d18684c8caeebbea068adf8eb810c51102fed8f67eb1c8d3cfc9acba75af

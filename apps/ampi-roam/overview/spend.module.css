@@ -1,0 +1,205 @@
+/* One shared scale and time axis; 12 hit areas per track fit the board's phone rail. */
+.spend {
+	border-bottom: 1px solid var(--ampi-line);
+	color: var(--ampi-text);
+	min-width: 0;
+	font-variant-numeric: tabular-nums;
+}
+.spend .toggle,
+.controls,
+.caption {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.4rem;
+}
+.spend .toggle {
+	width: 100%;
+	padding: 0.75rem 0;
+	font-weight: 600;
+	text-align: start;
+}
+.controls {
+	align-items: center;
+	flex-wrap: wrap;
+}
+.controls div {
+	display: flex;
+	gap: 0.25rem;
+}
+.controls button {
+	padding: 0.3rem 0.5rem;
+	border: 1px solid var(--ampi-line);
+	border-radius: 0.45rem;
+	font-size: 0.85rem;
+}
+.controls button[aria-pressed="true"] {
+	color: var(--ampi-accent);
+	background: var(--wash);
+	border-color: currentColor;
+}
+.spend small,
+.spend p,
+.axis,
+.child {
+	color: var(--ampi-muted);
+	font-size: 0.82rem;
+}
+.spend p {
+	margin: 0.5rem 0;
+}
+.plot {
+	max-height: 50dvh;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scroll-padding-top: 2.1rem;
+	padding-bottom: 0.45rem;
+}
+.axis {
+	display: grid;
+	grid-template-columns: 1fr 2fr 2fr 2fr 1fr;
+	text-align: center;
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	direction: ltr;
+	padding: 0.4rem 0;
+	background: var(--ampi-surface);
+	border-bottom: 1px solid var(--ampi-line);
+}
+.axis :first-child {
+	text-align: left;
+	white-space: nowrap;
+}
+.axis :last-child {
+	text-align: right;
+}
+.group {
+	padding: 0.55rem 0;
+	border-bottom: 1px solid var(--ampi-line);
+}
+.group:last-child {
+	border-bottom: 0;
+}
+.group .caption {
+	width: 100%;
+	text-align: start;
+}
+.caption bdi {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.caption strong {
+	flex: none;
+}
+.child {
+	padding-top: 0.45rem;
+}
+.child .caption {
+	padding-inline-start: 0.75rem;
+}
+.track {
+	display: grid;
+	grid-template-columns: repeat(12, minmax(0, 1fr));
+	position: relative;
+	direction: ltr;
+	height: 2.4rem;
+	border-inline-end: 1px solid var(--ampi-muted);
+	background: repeating-linear-gradient(to right, var(--ampi-line) 0 1px, transparent 1px 25%);
+	margin-top: 0.2rem;
+}
+.track::before {
+	content: "";
+	position: absolute;
+	inset: 50% 0 auto;
+	height: 1px;
+	background: var(--ampi-line);
+	pointer-events: none;
+}
+.track a {
+	position: relative;
+	display: grid;
+	align-items: center;
+	padding-inline: 1px;
+}
+.track a:hover,
+.track a:focus-visible {
+	background: var(--wash);
+}
+.track i {
+	display: block;
+	background: var(--ampi-accent);
+	border-radius: 0.15rem;
+}
+.track [data-partial="true"] i {
+	background: repeating-linear-gradient(135deg, var(--ampi-muted) 0 2px, transparent 2px 0.25rem);
+	outline: 1px solid var(--ampi-muted);
+}
+.note {
+	font-size: 0.82rem;
+	color: var(--ampi-muted);
+	margin: 0.35rem 0;
+}
+.note summary {
+	cursor: pointer;
+}
+.gap,
+.marker {
+	position: relative;
+	justify-self: center;
+	align-self: center;
+	font-size: 0.85rem;
+	line-height: 1.1;
+	font-weight: 650;
+	background: var(--ampi-surface);
+	color: var(--ampi-text);
+	padding-inline: 0.13rem;
+}
+.gap {
+	color: var(--ampi-muted);
+}
+.track i + .marker {
+	position: absolute;
+	border-radius: 50%;
+}
+.errors button {
+	min-height: 2.75rem;
+	font-weight: 600;
+	text-align: start;
+	width: 100%;
+}
+.errorList {
+	max-height: 32dvh;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.errorList a {
+	display: grid;
+	align-content: center;
+	min-height: 2.75rem;
+	padding: 0.4rem 0.2rem;
+	border-top: 1px solid var(--ampi-line);
+}
+.errorList span {
+	font-size: 0.82rem;
+	color: var(--ampi-muted);
+}
+
+/* Match the board tool's inset. The session reader owns its vertical scroll. */
+.session {
+	padding: 0.625rem 0.625rem 0.25rem;
+	border: 1px solid var(--ampi-line);
+	border-radius: 0.75rem;
+	background: var(--ampi-surface);
+}
+.session .plot { max-height: none; overflow: visible; }
+.session .child .caption { box-sizing: border-box; }
+.session .child .caption span { min-width: 0; overflow-wrap: anywhere; }
+.session .child .caption bdi { white-space: normal; }
+/* The phone reader normally makes all links inline-flex. Bands need their grid for the bar and zero marker. */
+.spend.session .group .track a { display: grid; min-width: 0; min-height: 0; }
+@media (width < 48rem), (pointer: coarse) {
+	.session .track { height: 2.75rem; }
+	.session .axis { position: static; }
+}

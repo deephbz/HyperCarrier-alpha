@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hc.compact-threshold",
+	"title": "Compaction threshold",
+	"version": "0.2.0",
+	"description": "Uses a provider-neutral background compaction threshold near Durable's default blocking threshold.",
+	"requires": ["pi.harness"]
+}

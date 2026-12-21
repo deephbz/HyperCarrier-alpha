@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hc.ampi",
+	"version": "0.1.0",
+	"title": "AmPi",
+	"description": "Review requests for decisions, inspect evidence and return to the original conversation.",
+	"icon": "task_alt",
+	"requires": ["pi.coding", "pi.sessions", "pi.files", "pi.search", "pi.markdown-documents", "pi.html-widgets", "pi.canvas", "pi.subagents", "pi.providers", "pi.transcript"]
+}

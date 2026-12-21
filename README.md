@@ -1,5 +1,10 @@
 # HyperCarrier Alpha
 
+**Pi Roam integration branch** · [Install AmPi Roam](apps/ampi-roam/portable/README.md)
+and optionally [build the Mac Dock app](apps/ampi-roam/macos/README.md).
+This branch keeps the Rex tools available. A local Roam server has its own
+session store. Sign in and configure a provider before starting work.
+
 HyperCarrier is an experimental, single-user workspace for directing Pi work
 and reviewing its evidence. This Alpha is generated from one selected private
 source commit for technical testing.

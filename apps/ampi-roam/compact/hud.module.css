@@ -1,0 +1,449 @@
+/*
+ * Auto Compact (Hud.tsx, continuity/BudgetControls.tsx). The chip is a figure of Pi Roam's composer footer and copies
+ * its look (transcript plugin, figures.module.css: tertiary text, tabular figures, the ghost neutral fill, the focus
+ * ring). The panel copies the figures' popover (`.section`): secondary text, the title and headline in heading-app-6,
+ * a rounded 4px bar, rows 4px apart. Two type sizes, Pi Roam's tokens only, no slab or section titles.
+ */
+
+/*
+ * The chip sits in the footer row after Pi Roam's own figures (`order`: the row is Elanor's flex footer; the transcript
+ * plugin puts a part's entries before its pickers). The ⟲ mark is hc-hud's Auto Compact glyph.
+ */
+.chip {
+	order: 1;
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-control-gap-medium);
+	padding-block: calc(
+		var(--semantic-dimension-space-control-padding-block-small) - var(--semantic-dimension-border-width-default)
+	);
+	padding-inline: calc(
+		var(--semantic-dimension-space-control-padding-inline-small) - var(--semantic-dimension-border-width-default)
+	);
+	border: var(--semantic-dimension-border-width-default) solid transparent;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color var(--semantic-transition-feedback);
+}
+
+/* The target as tall as a control's, as the figures have it. */
+.chip::after {
+	content: "";
+	position: absolute;
+	inset-block: calc(-1 * var(--semantic-dimension-space-control-padding-block-small));
+	inset-inline: 0;
+}
+
+@media (hover: hover) {
+	.chip:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+}
+
+.chip:active,
+.chip[data-popup-open] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.chip:focus-visible {
+	border-color: var(--semantic-color-focus-ring);
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 0;
+}
+
+.chip[data-compact-hud="active"] {
+	color: var(--semantic-color-text-information);
+}
+
+.chip[data-compact-hud="paused"],
+.chip[data-compact-hud="failed"] {
+	color: var(--semantic-color-text-negative);
+}
+
+/* hc-hud's ⟲ reads small at the figures' size: a size larger in a box no taller than their line. */
+.mark {
+	font-size: 1.25em;
+	line-height: 0.8;
+}
+
+/* The figures' inline meter, shorter: how close the context is to where compaction starts. */
+.meter {
+	display: inline-flex;
+	align-self: center;
+	inline-size: var(--semantic-dimension-size-medium);
+	block-size: var(--semantic-dimension-size-xxx-small);
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.meter > span {
+	background: var(--semantic-color-background-fill-primary-neutral);
+}
+
+/*
+ * A narrow composer (Pi Roam's figures shorten at 40rem) drops the meter; a phone's or a narrow pane's (30rem) keeps the
+ * mark alone, its colour the state, so the chip fits beside the figures instead of wrapping the row. Its name and the
+ * panel say the rest.
+ */
+@container (inline-size <= 40rem) {
+	.meter {
+		display: none;
+	}
+}
+
+@container (inline-size <= 30rem) {
+	.figure {
+		display: none;
+	}
+
+	.chip {
+		padding-inline: calc(
+			var(--semantic-dimension-space-gap-x-small) / 2 - var(--semantic-dimension-border-width-default)
+		);
+	}
+}
+
+@media (forced-colors: active) {
+	.chip {
+		border-color: ButtonBorder;
+	}
+
+	.chip:focus-visible,
+	.chip[data-popup-open] {
+		outline-color: Highlight;
+	}
+
+	.meter,
+	.bar {
+		outline: 1px solid CanvasText;
+	}
+
+	.meter > span,
+	.bar > span {
+		background: Highlight;
+		forced-color-adjust: none;
+	}
+}
+
+/* The popover: about 22rem, never wider than the room beside the viewport's edges; Elanor scrolls a tall one. */
+.popup {
+	inline-size: min(22.5rem, var(--available-width));
+	overscroll-behavior: contain;
+}
+
+/* The panel, in the popover and in the Rarebit pane's ⋯ menu. */
+.panel {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+
+.panel p {
+	margin: 0;
+}
+
+.head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.title,
+.headline {
+	margin: 0;
+	font: var(--semantic-typography-heading-app-6);
+	letter-spacing: var(--semantic-typography-heading-app-6-letter-spacing);
+}
+
+.headline {
+	flex: none;
+	font-variant-numeric: tabular-nums;
+}
+
+.panel[data-compact-state="paused"] .headline,
+.panel[data-compact-state="failed"] .headline {
+	color: var(--semantic-color-text-negative);
+}
+
+.panel[data-compact-state="active"] .headline {
+	color: var(--semantic-color-text-information);
+}
+
+/* The figures' popover bar: one part, the room left as the track. */
+.bar {
+	display: flex;
+	block-size: var(--semantic-dimension-size-xxx-small);
+	margin-block: var(--semantic-dimension-space-gap-x-small);
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.bar > span {
+	background: var(--semantic-color-background-fill-primary-neutral);
+}
+
+.bar[data-tone="active"] > span {
+	background: var(--semantic-color-background-fill-primary-information);
+}
+
+.bar[data-tone="paused"] > span,
+.bar[data-tone="failed"] > span {
+	background: var(--semantic-color-background-fill-primary-negative);
+}
+
+.muted,
+.note,
+.receipt,
+.default,
+.more {
+	color: var(--semantic-color-text-secondary);
+}
+
+.alert,
+.error {
+	color: var(--semantic-color-text-negative);
+}
+
+.message {
+	color: var(--semantic-color-text-information);
+}
+
+/* Groups after the status: settings, server default and native policy, each a step apart without a rule or title. */
+.budget {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	margin: var(--semantic-dimension-space-gap-x-small) 0 0;
+	padding: 0;
+	border: 0;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: var(--semantic-dimension-size-small);
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+}
+
+.row > :first-child {
+	flex: 1;
+}
+
+.unit {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	color: var(--semantic-color-text-primary);
+}
+
+/* Small fields with tabular figures, right-aligned as the figures' amounts are. */
+.number,
+.percent {
+	box-sizing: border-box;
+	inline-size: 10ch;
+	padding: 2px var(--semantic-dimension-space-control-padding-inline-x-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	font-variant-numeric: tabular-nums;
+	text-align: end;
+}
+
+.percent {
+	inline-size: 5ch;
+}
+
+.number:focus-visible,
+.percent:focus-visible,
+.switch:focus-visible {
+	border-color: var(--semantic-color-focus-ring);
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+.switch {
+	inline-size: 1rem;
+	block-size: 1rem;
+	margin: 0;
+	accent-color: var(--semantic-color-background-fill-primary);
+	cursor: pointer;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-medium);
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+/* A text action: the link colour, no box. */
+.link,
+.linkText {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--semantic-color-text-link);
+	font: inherit;
+	letter-spacing: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.link:disabled {
+	color: var(--semantic-color-text-secondary);
+	cursor: wait;
+}
+
+@media (hover: hover) {
+	.link:enabled:hover,
+	summary:hover .linkText {
+		text-decoration: underline;
+	}
+}
+
+.link:focus-visible,
+.panel summary:focus-visible {
+	border-radius: var(--semantic-dimension-radius-small);
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+}
+
+/* Disclosures: one line until opened; the marker is the native one, smaller than the text. */
+.receipt,
+.default,
+.more {
+	min-inline-size: 0;
+}
+
+.receipt > summary,
+.default > summary,
+.more > summary {
+	cursor: pointer;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.receipt[open] > summary,
+.default[open] > summary,
+.more[open] > summary {
+	white-space: normal;
+}
+
+/* The dropped ids inside an opened receipt: a count until opened. */
+.ids > summary {
+	cursor: pointer;
+}
+
+.ids > p {
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+.receipt > p,
+.receipt > .ids,
+.more > p,
+.more > button {
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+	padding-inline-start: var(--semantic-dimension-space-gap-medium);
+}
+
+.default {
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+.default > :not(summary) {
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+/* Touch: fields at 16px so a phone does not zoom, and 44px targets for the rows' controls. */
+@media (pointer: coarse) {
+	.number,
+	.percent {
+		font-size: max(1rem, 16px);
+		min-block-size: 2.25rem;
+	}
+
+	.row {
+		min-block-size: 2.75rem;
+	}
+
+	.switch {
+		inline-size: 1.5rem;
+		block-size: 1.5rem;
+	}
+
+	.link {
+		min-block-size: 2.75rem;
+	}
+}
+
+/* The Rarebit pane's ⋯ menu: the panel inline, after a meter of the model window. */
+.inline {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.window {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-control-gap-medium);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.track {
+	position: relative;
+	flex: 1;
+	max-inline-size: 7rem;
+	block-size: var(--semantic-dimension-size-xxx-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.fill {
+	display: block;
+	block-size: 100%;
+	border-radius: inherit;
+	background: var(--semantic-color-background-fill-primary-neutral);
+}
+
+.tick {
+	position: absolute;
+	inset-block: -2px;
+	inline-size: 1px;
+	background: var(--semantic-color-text-secondary);
+}

@@ -1,0 +1,149 @@
+/* The Reports pane: the reworked Rarebit's type and density (evidence/panel.module.css: body 13px/20px, UI 12px/16px),
+   ghost buttons, the accent only on the primary action (Preview feedback, Add to draft) and on focus. It also sets
+   the review's (artifacts/artifacts.module.css .review) controls, which carry no button style of their own here. */
+.reports {
+	--stroke: color-mix(in srgb, var(--ampi-text) 23%, var(--ampi-surface));
+	--soft: color-mix(in srgb, var(--ampi-text) 5%, var(--ampi-surface));
+	font-size: 0.8125rem;
+	line-height: 1.25rem;
+	padding-block: 0.25rem 0.75rem;
+}
+.reports h2 {
+	margin: 0;
+	font-size: 0.8125rem;
+	line-height: 1.25rem;
+	font-weight: 600;
+}
+.reports h2 small,
+.kind,
+.reports time {
+	font-size: 0.75rem;
+	line-height: 1rem;
+	color: var(--ampi-muted);
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+}
+.head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	min-block-size: 2.5rem;
+}
+.reports button {
+	font: inherit;
+	font-size: 0.75rem;
+	line-height: 1rem;
+	min-block-size: 1.75rem;
+	padding: 0.25rem 0.625rem;
+	color: var(--ampi-text);
+	background: transparent;
+	border: 1px solid var(--stroke);
+	border-radius: 0.375rem;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+.reports button[aria-pressed="true"] {
+	background: var(--soft);
+	font-weight: 600;
+}
+.reports button[data-ampi-primary] {
+	color: var(--ampi-accent);
+	border-color: var(--ampi-accent);
+}
+.reports button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+.reports a {
+	color: inherit;
+	font-size: 0.75rem;
+	line-height: 1rem;
+	text-decoration: underline;
+	text-decoration-color: var(--stroke);
+	text-underline-offset: 2px;
+}
+.list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.item {
+	border-block-start: 1px solid var(--ampi-line);
+	padding-block: 0.375rem;
+	min-inline-size: 0;
+}
+.item[aria-current] > .line .name {
+	font-weight: 600;
+}
+.line {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.5rem;
+	min-block-size: 2rem;
+}
+.name {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.375rem 0.75rem;
+}
+.note {
+	margin: 0.375rem 0;
+	font-size: 0.75rem;
+	line-height: 1rem;
+	color: var(--ampi-muted);
+}
+.file {
+	border-block-start: 1px solid var(--ampi-line);
+	padding-block: 0.375rem;
+}
+.more {
+	margin-block: 0.375rem;
+}
+.reports blockquote,
+.reports pre {
+	font-size: 0.8125rem;
+	line-height: 1.25rem;
+}
+@media (pointer: coarse) {
+	.reports button {
+		min-block-size: 2.75rem;
+	}
+	.reports a {
+		display: inline-flex;
+		align-items: center;
+		min-block-size: 2.75rem;
+	}
+}
+/* The captured text's passages (artifacts' .passage, 16px there) at the pane's body size. */
+.reports section[aria-label="Captured text"] > div {
+	font-size: 0.8125rem;
+	line-height: 1.25rem;
+}
+.failed {
+	display: grid;
+	gap: 0.375rem;
+	margin-block: 0.375rem;
+	justify-items: start;
+}
+.failed p {
+	margin: 0;
+}
+.failed textarea {
+	box-sizing: border-box;
+	inline-size: 100%;
+	font: 0.75rem / 1rem ui-monospace, monospace;
+	color: var(--ampi-text);
+	background: var(--ampi-surface);
+	border: 1px solid var(--ampi-line);
+	border-radius: 0.375rem;
+	padding: 0.375rem;
+}

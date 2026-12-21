@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Purpose: dispatch the pinned source CLI for one independent named local Pi.
+# Scope: local CLI only; source and Pi files remain in Pi Roam's native locations.
+set -euo pipefail
+
+SOURCE_PATH="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE_PATH" ]]; do
+	SOURCE_DIR="$(cd -P "$(dirname "$SOURCE_PATH")" >/dev/null 2>&1 && pwd)"
+	LINK_TARGET="$(readlink "$SOURCE_PATH")"
+	if [[ "$LINK_TARGET" == /* ]]; then
+		SOURCE_PATH="$LINK_TARGET"
+	else
+		SOURCE_PATH="$SOURCE_DIR/$LINK_TARGET"
+	fi
+done
+PORTABLE_DIR="$(cd -P "$(dirname "$SOURCE_PATH")" >/dev/null 2>&1 && pwd)"
+# shellcheck source=upstream.lock
+source "$PORTABLE_DIR/upstream.lock"
+
+APP_HOME="${AMPI_ROAM_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/ampi-roam}"
+SOURCE_DIR="$APP_HOME/upstream/$UPSTREAM_COMMIT"
+if [[ ! -f "$SOURCE_DIR/.ampi-roam-ready" || ! -f "$SOURCE_DIR/apps/p4/src/bin.ts" ]]; then
+	printf '%s\n' 'ampi-pi-roam: run portable/install.sh from the HC checkout first' >&2
+	exit 1
+fi
+
+NODE_BIN="${AMPI_PI_ROAM_NODE:-}"
+if [[ -z "$NODE_BIN" && -f "$APP_HOME/node-path" ]]; then
+	IFS= read -r NODE_BIN < "$APP_HOME/node-path"
+fi
+if [[ -z "$NODE_BIN" || ! -x "$NODE_BIN" ]]; then
+	NODE_BIN="$(command -v node || true)"
+fi
+if [[ -z "$NODE_BIN" || ! -x "$NODE_BIN" ]]; then
+	printf '%s\n' 'ampi-pi-roam: Node.js 26.3.1 or newer is required' >&2
+	exit 1
+fi
+
+NAMED=false
+for argument in "$@"; do
+	case "$argument" in
+		--pi|--pi=*|--dir|--dir=*) NAMED=true ;;
+	esac
+done
+if [[ "$NAMED" == false ]]; then
+	set -- "$@" --pi "${AMPI_LOCAL_PI_NAME:-ampi-local}"
+fi
+
+exec "$NODE_BIN" --conditions=source --disable-warning=ExperimentalWarning "$SOURCE_DIR/apps/p4/src/bin.ts" "$@"
