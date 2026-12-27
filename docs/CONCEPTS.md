@@ -1,42 +1,79 @@
-# Concepts
+# Names
 
-HyperCarrier keeps identities, evidence classes, and state axes separate, so a
-convenient view never becomes an accidental source of truth.
+One name per thing, in the app, in the documents and in what agents read. Two rules made most of the choices:
 
-## Identities
+1. **Pi Roam's word wins.** "Pi Roam's" below marks a word that is not ours: we use it as Pi Roam defines it.
+2. **One word, one meaning.** If a word needs "the other kind of", one of the two gets a new name.
 
-- **Project**: a unit of intended work with an outcome and a closure or
-  abandonment condition. A repository path is a location, not its identity.
-- **Session**: the durable conversation and event lineage. It survives process
-  crashes and resumes.
-- **Agent**: one durable Session trace. Resume keeps the Agent; fork creates a
-  new one with recorded lineage.
-- **Process instance**: one ephemeral run of Pi or another tool.
-- **Pane**: a current multiplexer location, never Agent identity.
-- **Membership and Role**: mutable associations of an Agent with a Team.
-- **Task**: a durable work record owned by a Task authority (today, Pi Team
-  Bright's graph).
-- **Artifact**: an addressable output or source bundle associated with a
-  Project.
+Some names in tools and settings are older than this list. The last column names them; they stay until a version says how to move.
 
-Correlation uses explicit evidence. When it is ambiguous, the value stays
-unknown.
+## People and agents
 
-## Evidence classes
+| Name | Is | Is not | Still called |
+|---|---|---|---|
+| **Owner** (Pi Roam's) | The person whose Pi this is | Any person who was invited | |
+| **Session** (Pi Roam's) | One workspace with one main agent, its subagents and their conversations | A chat window, a run | |
+| **Conversation** (Pi Roam's) | One line of talk in a session; each subagent has its own | The session | |
+| **Main agent** | The agent you talk to in a session | A keeper: that says what the session is for | |
+| **Subagent** (Pi Roam's) | An agent the main agent started, within the same session | A session of its own; a worker, which in Pi Roam is the process that runs a session | `workers` in what `hc__ampi__reach__sessions` answers |
+| **Chief of staff** | The session that reads what stands, answers the owner, hands out work and checks it | A keeper; it does no project itself | |
+| **Keeper** | The session that looks after one topic and delivers | A main agent as such; a manager of people; Pi Roam's keeper, a plugin that keeps things in step with a settings file | |
+| **Team** | A main agent with all its subagents | A group of people; several sessions | |
+| **Swarm** | The subagents of one team whose names share a prefix, such as `audit/api` and `audit/web` | A team: a team can hold several swarms | |
 
-- **Historical evidence**: native Session, Git, Task, runtime, and lifecycle
-  records. Never replaced.
-- **Current context**: audited goals, constraints, decisions, and open
-  questions, usually in Markdown.
-- **Assessment**: a revisable judgment, such as a Rarebit Summary status or
-  whether human attention is needed. It always names its evidence and version.
+## Words in a conversation
 
-A **Rarebit** is a sparse, lineage-preserving selection of conversational
-evidence from one Session branch. A **Rarebit Summary** is a lossy assessment of
-that selection and never replaces it.
+| Name | Is | Is not |
+|---|---|---|
+| **User message** | What a person wrote | What an agent or a plugin sent in |
+| **Peer message** | What another agent, a session or a plugin sent into the conversation | An instruction of the owner |
+| **Continue message** | What the agent says and then goes on with tool calls | Its answer |
+| **Stop message** | What the agent says as it ends a run: its answer | Proof that the work is done |
+| **Turn** (Pi Roam's) | One reply of the model with its tool calls | A run |
+| **Run** (Pi Roam's) | The agent's work from an input to its answer: one or more turns | A round |
+| **Round** | From one user message to the next; often several runs, when peer messages come in between | A run |
+| **Rarebit** | A view of one conversation: its user, continue and stop messages in order, without tool traffic | A summary; a single message |
+| **Arc** | A model's reading of one conversation in **chapters**, made only when you press Build | A record of facts |
 
-## State axes
+## What stands now
 
-Process liveness, execution activity, work phase, intervention need, Task
-commitment, delivery, and novelty are different axes. None implies another.
-There is no universal status.
+| Name | Is | Is not |
+|---|---|---|
+| **Garden** | One page an agent writes when it helps: what stands now about one topic | A dashboard; a log |
+| **Gardener** | Whoever writes a garden: the main agent of its session | A keeper as such |
+| **Part** | One piece of a garden: Node, Choice, Claim, Ask or Figure | A page |
+| **Ask** | A question only the owner can answer, with options and a suggestion | A request; a signal |
+| **Request** (Pi Roam's) | An approval that waits in Pi Roam's Inbox | An ask |
+| **Signal** | A fact that may deserve a look: a failed run, a flag, an unread answer | An ask |
+| **Needs you** | AmPi's list of requests and signals, over all sessions | The asks in gardens: Gardens and HC Home count those |
+| **Gardens** | The app that lists all gardens | |
+
+## Working together
+
+| Name | Is | Is not | Still called |
+|---|---|---|---|
+| **Reach** | The tools by which an agent lists, reads and writes to other sessions | How subagents talk; a way round the owner's permissions | |
+| **Task**, **task ledger** | One piece of work of a swarm, with one owner, a state and what it needs first; all of them | Messages | `rows` in `hc__ampi__swarm` |
+| **Status** | What a main agent is told about its team every few minutes while tasks are open | Diagnostics | |
+| **Clock**, **wake-up** | The set times at which the chief of staff is called, and one such call | A reminder to the owner | |
+| **Compaction** (Pi Roam's) | Older entries of a conversation replaced by a summary, so that it fits | Deleting; the originals stay | |
+| **Working budget** | The size at which the owner wants compaction to start | A limit on spending | |
+| **Auto Compact** | Compaction that starts by itself at the working budget | Another kind of summary | |
+| **Diagnostics** | A report on whether compaction and the team work, with what to do if not | Studies | |
+
+## Products
+
+| Name | Is | Is not | Id |
+|---|---|---|---|
+| **HyperCarrier** | The whole set of plugins | One of them | |
+| **HC Home** | The page with the chief of staff on top and your apps below | Pi Roam's own Home | `hc.home`, folder `front-door` |
+| **Chief of Staff** | The role to copy, and the clock | | `hc.cos` |
+| **Garden** | The tool agents write gardens with, and the app Gardens | | `hc.garden` |
+| **AmPi** | The plugin to follow, read and connect sessions | HyperCarrier; the older AmPi server | `hc.ampi` |
+| **Studies** | Measurements over many sessions: time, speed, cache, cost | Diagnostics of one session | `hc.studies` |
+| **Voice Desk** | Running your sessions in a voice call | Dictation | `hc.voice-desk` |
+
+## Being built
+
+Not in this version: the **Grounds**, one page over all topics; a **Field**, one area of life or work on it; and a **plant**,
+one matter or project in a Field. The words are listed here so that nothing else takes them.

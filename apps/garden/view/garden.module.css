@@ -1,0 +1,1022 @@
+/* The garden's looks: a reading column, one line per part, colour only where something is new, open or wrong. Elanor's
+ * tokens only. Under 48rem the tools stay reachable by thumb and nothing depends on hovering. */
+
+.page {
+	position: relative;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-padding-medium);
+	inline-size: min(54rem, 100%);
+	margin-inline: auto;
+	padding-block-end: 6rem;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.page :is(.quiet, .tool, .name, .tick, .way, .askLink, .jump, .line, .freshNote, .noteDone, .commitMessage, .floatingButton) {
+	font: inherit;
+	color: inherit;
+}
+
+:is(.quiet, .tool, .name, .tick, .way, .askLink, .jump, .line, .freshNote, .noteDone, .commitMessage, .floatingButton) {
+	appearance: none;
+	border: 0;
+	padding: 0;
+	background: none;
+	text-align: start;
+	cursor: pointer;
+}
+
+.page :is(button, a, input):focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.head {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.titleRow {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.title {
+	margin: 0;
+	font-size: 1.375rem;
+	font-weight: 600;
+	line-height: 1.25;
+	text-wrap: balance;
+}
+
+.now {
+	margin: 0;
+	font-size: 1rem;
+	line-height: 1.45;
+}
+
+.meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 1rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.page .quiet {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3em;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.page .freshNote {
+	color: var(--semantic-color-text-link);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.ways {
+	display: flex;
+	flex: none;
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	overflow: hidden;
+}
+
+.page .way {
+	padding: 0.25rem 0.7rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.page .way[aria-pressed="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-text-primary);
+}
+
+.oldBar,
+.editingBar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: 0.4rem 0.75rem;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.oldBar {
+	position: sticky;
+	inset-block-start: 0;
+	z-index: 2;
+}
+
+/* What waits for the person: first, and the one framed thing on the page. */
+.asks {
+	display: flex;
+	flex-direction: column;
+	padding: 0.6rem 0.9rem;
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.asksHead {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.page .askLink,
+.askLink {
+	padding-block: 0.3rem;
+	color: inherit;
+	text-decoration: none;
+}
+
+.by {
+	margin-inline-start: 0.5em;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* The outline. A part's body stands under its title; its children step in by one mark. */
+.outline {
+	display: flex;
+	flex-direction: column;
+}
+
+.outline > .part {
+	padding-block: 0.35rem;
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.outline > .text:first-child {
+	padding-block-end: 0.6rem;
+}
+
+.part {
+	--mark: 1.6rem;
+	min-inline-size: 0;
+	scroll-margin-block: 4rem;
+}
+
+.row {
+	display: flex;
+	align-items: flex-start;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.page .name {
+	flex: 1;
+	min-inline-size: 0;
+	padding-block: 0.3rem;
+	line-height: 1.4;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.name:disabled {
+	cursor: default;
+	opacity: 1;
+}
+
+.outline > .part > .row .partTitle {
+	font-weight: 600;
+}
+
+.number {
+	margin-inline-end: 0.5em;
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	font-size: 0.86em;
+}
+
+.more {
+	margin-inline-start: 0.35em;
+	color: var(--semantic-color-text-secondary);
+}
+
+.said,
+.by {
+	display: inline-block;
+	white-space: nowrap;
+	margin-inline-start: 0.6em;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.said:is([data-state="doing"], [data-state="open"]) {
+	color: var(--semantic-color-text-link);
+}
+
+.part[data-off] > .row .partTitle,
+.line[data-off] .lineTitle {
+	color: var(--semantic-color-text-secondary);
+}
+
+.part[data-off][data-kind="claim"] > .row .partTitle {
+	text-decoration: line-through;
+}
+
+/* New since the person last said they had read it. */
+.part[data-fresh] > .row > .name > .partTitle,
+.line[data-fresh] .lineTitle {
+	text-decoration: underline;
+	text-decoration-color: var(--semantic-color-text-link);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 0.25em;
+}
+
+.found > .row,
+.line.found {
+	animation: found 1.6s ease-out;
+}
+
+@keyframes found {
+	from {
+		background: var(--semantic-color-background-fill-ghost-neutral-active);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.found > .row {
+		animation: none;
+	}
+}
+
+/* The state's mark: a ring that fills. */
+.mark,
+.tick {
+	flex: none;
+	inline-size: var(--mark, 1.6rem);
+	block-size: 2rem;
+}
+
+.mark {
+	display: grid;
+	place-items: center start;
+}
+
+.tick .mark {
+	block-size: 100%;
+}
+
+.mark::before {
+	content: "";
+	box-sizing: border-box;
+	inline-size: 0.8rem;
+	block-size: 0.8rem;
+	border: 1.5px solid var(--semantic-color-icon-secondary);
+	border-radius: 50%;
+}
+
+.mark[data-state="group"]::before {
+	inline-size: 0.35rem;
+	block-size: 0.35rem;
+	margin-inline-start: 0.225rem;
+	border: 0;
+	background: var(--semantic-color-icon-secondary);
+}
+
+.mark[data-state="done"]::before {
+	border: 0;
+	background: var(--semantic-color-icon-secondary);
+	clip-path: polygon(8% 52%, 22% 38%, 41% 58%, 79% 16%, 93% 29%, 42% 85%);
+	border-radius: 0;
+	scale: 1.2;
+}
+
+.mark[data-state="doing"]::before {
+	border-color: var(--semantic-color-text-link);
+	background: linear-gradient(90deg, var(--semantic-color-text-link) 50%, transparent 50%);
+}
+
+.mark:is([data-state="waiting"], [data-state="idea"], [data-state="assumed"])::before {
+	border-style: dashed;
+}
+
+.mark[data-state="dropped"]::before {
+	block-size: 0;
+	border-width: 1px 0 0;
+	border-radius: 0;
+}
+
+.mark[data-state="picked"]::before {
+	border: 0.22rem solid var(--semantic-color-text-link);
+}
+
+.mark:is([data-state="ask"], [data-state="open"])::before {
+	inline-size: 0.6rem;
+	block-size: 0.6rem;
+	border-color: var(--semantic-color-text-link);
+	border-radius: 1px;
+	rotate: 45deg;
+	margin-inline-start: 0.1rem;
+}
+
+.mark[data-state="ask"]::before,
+.mark[data-state="insight"]::before {
+	background: var(--semantic-color-text-link);
+	border-color: var(--semantic-color-text-link);
+}
+
+.mark[data-state="supported"]::before {
+	border-color: var(--semantic-color-text-link);
+}
+
+.mark[data-state="overturned"]::before {
+	block-size: 0;
+	border-width: 1.5px 0 0;
+	border-radius: 0;
+	rotate: -45deg;
+}
+
+.tools {
+	display: flex;
+	flex: none;
+	gap: 0.1rem;
+}
+
+.tool {
+	display: grid;
+	place-items: center;
+	inline-size: 1.85rem;
+	block-size: 1.95rem;
+	color: var(--semantic-color-icon-secondary) !important;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.tool :is(svg, span) {
+	inline-size: 1.05rem;
+	block-size: 1.05rem;
+}
+
+.tool[aria-pressed="true"] {
+	color: var(--semantic-color-text-link) !important;
+}
+
+@media (hover: hover) {
+	.row .tool {
+		opacity: 0;
+	}
+
+	.row:hover .tool,
+	.row:focus-within .tool,
+	.row .tool[aria-pressed="true"] {
+		opacity: 1;
+	}
+
+	.row:hover,
+	.line:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+
+	.quiet:hover,
+	.tool:hover {
+		color: var(--semantic-color-text-primary) !important;
+	}
+}
+
+/* No hover: one tool in the row, the rest while the part is open. */
+@media (hover: none) {
+	.row .tool:not(:first-child) {
+		display: none;
+	}
+
+	.row:has(> .name[aria-expanded="true"]) .tool {
+		display: grid;
+	}
+
+	.tool {
+		inline-size: 2.4rem;
+		block-size: 2.4rem;
+	}
+}
+
+.body,
+.needs,
+.answer,
+.from,
+.pick,
+.note,
+.noteDone,
+.part > .noteForm {
+	margin-inline-start: 1.6rem;
+}
+
+.body {
+	display: flex;
+	flex-direction: column;
+	padding-block-end: 0.35rem;
+}
+
+.text {
+	max-inline-size: 42rem;
+	padding-block: 0.15rem 0.4rem;
+	line-height: 1.5;
+}
+
+.text :is(p, li, td, th, blockquote, h1, h2, h3, h4) {
+	font-family: var(--semantic-font-family-ui);
+}
+
+.text > div > :first-child {
+	margin-block-start: 0;
+}
+
+.text > div > :last-child {
+	margin-block-end: 0;
+}
+
+.needs,
+.from {
+	margin-block: 0 0.3rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.from code {
+	font: var(--semantic-typography-code-secondary);
+	overflow-wrap: anywhere;
+}
+
+.jump {
+	text-decoration: underline;
+	text-decoration-color: var(--semantic-color-border-primary);
+	text-underline-offset: 0.2em;
+}
+
+.answer {
+	margin-block: 0 0.4rem;
+	font-weight: 600;
+}
+
+.pick {
+	margin-block: 0 0.4rem;
+}
+
+.options {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	padding-block: 0.3rem 0.5rem;
+}
+
+.option {
+	display: grid;
+	grid-template-columns: minmax(8rem, max-content) 1fr;
+	align-items: baseline;
+	gap: 0.2rem 0.9rem;
+}
+
+.option button {
+	justify-content: flex-start;
+	white-space: normal;
+	text-align: start;
+}
+
+.optionWords {
+	color: var(--semantic-color-text-secondary);
+}
+
+.cost {
+	display: block;
+}
+
+.suggested {
+	color: var(--semantic-color-text-primary);
+}
+
+.ownAnswer {
+	display: flex;
+	gap: 0.5rem;
+	max-inline-size: 30rem;
+}
+
+.ownAnswer input {
+	flex: 1;
+	min-inline-size: 0;
+	padding: 0.35rem 0.6rem;
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+}
+
+/* The person's words. */
+.quote {
+	display: block;
+	padding-inline-start: 0.6rem;
+	border-inline-start: 2px solid var(--semantic-color-border-primary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.note {
+	display: flex;
+	flex-direction: column;
+	gap: 0.2rem;
+	max-inline-size: 38rem;
+	margin-block: 0.1rem 0.4rem;
+	padding: 0.45rem 0.7rem;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.noteState {
+	display: flex;
+	gap: 0.8rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.page .noteDone {
+	display: block;
+	padding-block-end: 0.25rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.noteForm,
+.textEdit {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	max-inline-size: 38rem;
+	padding-block: 0.2rem 0.6rem;
+}
+
+.formRow {
+	display: flex;
+	gap: 0.5rem;
+}
+
+.editingBar {
+	max-inline-size: 38rem;
+	margin-block-end: 0.4rem;
+	color: var(--semantic-color-text-secondary);
+}
+
+.floating {
+	position: absolute;
+	z-index: 4;
+	inset-block-start: var(--top);
+	inset-inline-start: var(--left);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	box-shadow: 0 6px 22px rgb(0 0 0 / 16%);
+}
+
+.floating[data-writing] {
+	inset-inline-start: min(var(--left), calc(100% - 24rem));
+	inline-size: min(24rem, 100%);
+	box-sizing: border-box;
+	padding: 0.7rem;
+}
+
+.floating .noteForm {
+	padding: 0;
+}
+
+.floatingButton {
+	padding: 0.4rem 0.9rem !important;
+	font-weight: 600 !important;
+}
+
+.basket {
+	position: sticky;
+	inset-block-end: 0.75rem;
+	z-index: 3;
+	align-self: stretch;
+	margin-block-start: auto;
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+}
+
+.basketRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	min-block-size: 2.6rem;
+	padding-inline: 0.9rem 0.5rem;
+}
+
+.basketRow > .quiet {
+	flex: 1;
+	align-self: stretch;
+}
+
+.basketBody {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	max-block-size: 45dvh;
+	overflow: auto;
+	padding: 0.8rem 0.9rem 0.3rem;
+}
+
+.draft {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.draftBody {
+	display: flex;
+	flex-direction: column;
+	gap: 0.15rem;
+	min-inline-size: 0;
+}
+
+.draftPart {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* History. */
+.history {
+	padding: 0.5rem 0.9rem 0.9rem;
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.historyHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.log {
+	display: flex;
+	flex-direction: column;
+	max-block-size: 24rem;
+	overflow: auto;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.commit {
+	position: relative;
+	display: flex;
+	gap: 0.8rem;
+	padding-block: 0.35rem;
+}
+
+.commit:not(:last-child)::before {
+	content: "";
+	position: absolute;
+	inset-block: 1.1rem -0.6rem;
+	inset-inline-start: 0.28rem;
+	border-inline-start: 1.5px solid var(--semantic-color-border-primary);
+}
+
+.commitDot {
+	flex: none;
+	inline-size: 0.65rem;
+	block-size: 0.65rem;
+	margin-block-start: 0.4rem;
+	border-radius: 50%;
+	background: var(--semantic-color-icon-secondary);
+	z-index: 1;
+}
+
+.commitDot[data-by="person"] {
+	background: var(--semantic-color-text-link);
+}
+
+.commitBody {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.commit[data-shown] .commitMessage {
+	font-weight: 600;
+}
+
+.commitMeta,
+.commitParts,
+.over {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.commitMeta a {
+	color: var(--semantic-color-text-link);
+}
+
+.commitParts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 0.8rem;
+}
+
+/* The graph beside the same lines. */
+.graph {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	align-items: start;
+	gap: 1rem;
+}
+
+.graphRows {
+	position: relative;
+	min-inline-size: 0;
+}
+
+.lanes {
+	position: absolute;
+	inset-block-start: 0;
+	inset-inline-start: 0;
+	overflow: visible;
+}
+
+.link {
+	fill: none;
+	stroke: var(--semantic-color-border-primary);
+	stroke-width: 1.5;
+}
+
+.link[data-kind="needs"] {
+	stroke: var(--semantic-color-icon-secondary);
+}
+
+.link[data-hot] {
+	stroke: var(--semantic-color-text-link);
+	stroke-width: 2;
+}
+
+.dot {
+	fill: var(--semantic-color-background-canvas);
+	stroke: var(--semantic-color-icon-secondary);
+	stroke-width: 1.75;
+}
+
+.dot:is([data-state="done"], [data-state="group"], [data-state="insight"]) {
+	fill: var(--semantic-color-icon-secondary);
+}
+
+.dot:is([data-state="doing"], [data-state="ask"], [data-state="open"], [data-state="picked"], [data-state="insight"]) {
+	stroke: var(--semantic-color-text-link);
+}
+
+.dot:is([data-state="ask"], [data-state="picked"], [data-state="insight"]) {
+	fill: var(--semantic-color-text-link);
+}
+
+.dot:is([data-state="idea"], [data-state="waiting"], [data-state="assumed"], [data-state="option"], [data-state="dropped"], [data-state="overturned"]) {
+	stroke-dasharray: 2 1.5;
+}
+
+.page .line {
+	display: flex;
+	align-items: center;
+	inline-size: 100%;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.lineTitle {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.line .number,
+.line .said {
+	flex: none;
+}
+
+.line[aria-expanded="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.detail {
+	position: sticky;
+	inset-block-end: 4.25rem;
+	z-index: 2;
+	max-block-size: 50dvh;
+	overflow: auto;
+	padding: 0.6rem 0.9rem;
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+}
+
+.figure {
+	margin: 0.3rem 0 0.8rem;
+	max-inline-size: 42rem;
+}
+
+.figureBox svg {
+	display: block;
+	inline-size: 100%;
+	block-size: auto;
+	max-block-size: 24rem;
+	fill: currentcolor;
+	font-family: var(--semantic-font-family-ui);
+}
+
+.figureBox :is(line, path, polyline) {
+	fill: none;
+	stroke: currentcolor;
+}
+
+.figureBox [data-tone="muted"] {
+	color: var(--semantic-color-border-primary);
+}
+
+.figureBox text[data-tone="muted"] {
+	color: var(--semantic-color-text-secondary);
+}
+
+.figureBox [data-tone="accent"] {
+	color: var(--semantic-color-text-link);
+}
+
+.figureBox [data-tone="bad"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.figureBox [data-tone="good"] {
+	color: #2e8b57;
+}
+
+.figureBox [data-tone="warn"] {
+	color: #b7791f;
+}
+
+.figure figcaption {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* The transcript's line of a tending. */
+.tended {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.1rem 0.8rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.tended a {
+	color: inherit;
+	text-decoration-color: var(--semantic-color-border-primary);
+	text-underline-offset: 0.2em;
+}
+
+.sent {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+}
+
+/* All gardens. */
+.all {
+	box-sizing: border-box;
+	block-size: 100%;
+	overflow: auto;
+	padding: 2rem 1rem 4rem;
+}
+
+.allColumn {
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+	inline-size: min(48rem, 100%);
+	margin-inline: auto;
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+
+.card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.2rem;
+	padding-block: 0.9rem;
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	color: inherit;
+	text-decoration: none;
+}
+
+.cardHead {
+	display: flex;
+	justify-content: space-between;
+	gap: 1rem;
+	font-weight: 600;
+}
+
+.cardMeta {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.empty {
+	max-inline-size: 38rem;
+	line-height: 1.55;
+}
+
+.empty h2 {
+	margin-block: 1.5rem 0.4rem;
+	font-size: 1rem;
+}
+
+.empty li {
+	margin-block: 0.6rem;
+}
+
+.empty blockquote {
+	margin: 0.5rem 0;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.sample {
+	padding: 0.9rem;
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+@media (width < 48rem) {
+	.page {
+		padding: 0.75rem 1rem 0;
+	}
+
+	.basket {
+		inset-block-end: 0;
+		margin-inline: -1rem;
+		border-width: 1px 0 0;
+		border-radius: 0;
+	}
+
+	.titleRow {
+		flex-wrap: wrap;
+	}
+
+	.body,
+	.needs,
+	.answer,
+	.from,
+	.pick,
+	.note,
+	.noteDone,
+	.part > .noteForm {
+		margin-inline-start: 1.1rem;
+	}
+
+	.part {
+		--mark: 1.4rem;
+	}
+
+	.page .name,
+	.tick {
+		min-block-size: 2.4rem;
+	}
+
+	.mark {
+		block-size: 2.2rem;
+	}
+
+	.option {
+		grid-template-columns: minmax(0, 1fr);
+		justify-items: start;
+	}
+
+	/* The system's own menu stands at the words: the note goes to the bottom edge, over the basket. */
+	.floating,
+	.floating[data-writing] {
+		position: fixed;
+		inset: auto 0.75rem calc(0.75rem + var(--safe-area-inset-bottom, 0px));
+		inline-size: auto;
+	}
+
+	.floatingButton {
+		inline-size: 100%;
+		min-block-size: 3rem;
+		text-align: center !important;
+	}
+
+	.page :is(textarea, input) {
+		font-size: 1rem;
+	}
+}
+
+.empty a {
+	color: var(--semantic-color-text-link);
+}

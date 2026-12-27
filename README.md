@@ -1,108 +1,89 @@
-# HyperCarrier Alpha
+# HyperCarrier
 
-HyperCarrier is an experimental, single-user workspace for directing Pi work
-and reviewing its evidence. This Alpha is generated from one selected private
-source commit for technical testing.
+One person can start more agent sessions than they can follow. HyperCarrier makes that workable in
+[Pi Roam](https://pi.dev): you talk to one session, your chief of staff; it hands work to keepers; each keeper looks
+after one topic and keeps a page that says what is true now; and every claim is one click from the words it came from.
 
-## Components
+![HC Home: the chief of staff on top with two things waiting, and four apps below](docs/home.png)
 
-- [AmPi](apps/ampi/README.md) is the local GUI and hub for Pi Sessions. Its
-  internal Timeline and Arcs combine session activity with evidence-backed
-  summaries.
-- [Trace Viewer](apps/trace-viewer/README.md) opens an exact Pi Session branch,
-  shows individual records, and can download the source JSONL. Pi Session
-  JSONL remains the source authority.
-- [HC Control](packages/pi-hc-control/README.md) gives each Pi Session a local
-  socket for owner input, abort, and status.
-- The independent [Rarebit](packages/hc-rarebit/README.md) package owns sparse
-  conversational selection and derived receipts.
-- Auto Compact, Cache Goblin, and System Prompt Audit are separate Pi packages.
-  See [Architecture](docs/ARCHITECTURE.md) for ownership boundaries.
+![A session about a tea stall. Beside the conversation is its garden: what is done, what is under way, what waits](docs/garden.png)
 
-AmPi is an experimental midway snapshot with live terminal-carrier (Rex) integration paths.
-Full UX acceptance remains open. Arc cache, boundary, model, command, and
-performance work remains open.
+It is a set of Pi Roam plugins. **This is an alpha**: one person uses it every day, on a Mac. **Nobody has tried it
+on Linux yet.** Expect rough edges, and read [what we know is wrong](CHANGELOG.md#known-problems).
 
-AmPi on main serves Pi Hosts only. The pi-durable node is frozen on Alpha `release/durable` at v0.2.0-durable.9; that branch gets no new releases.
+| Plugin | What you get |
+| --- | --- |
+| [HC Home](apps/front-door/README.md) `hc.home` | A Home with your chief of staff on top and your apps below. On a Mac, ⌘J reaches that session from anywhere |
+| [Chief of Staff](apps/chief-of-staff/README.md) `hc.cos` | The role to copy, a clock that wakes it, and the rules a keeper of one topic follows |
+| [Garden](apps/garden/README.md) `hc.garden` | Experimental: one page beside each conversation: what stands, what is open, what waits for you. **Gardens** shows them all on one page |
+| [AmPi](apps/ampi-roam/README.md) `hc.ampi` | Which sessions ask, failed or have an answer you have not read, a timeline of spend, and side panes that show what was said. For agents: teams with a shared task ledger, messages between sessions, and compaction that the model writes itself |
+| [Studies](apps/trace-analytics/roam/README.md) `hc.studies` | Where session time goes, how fast calls are, what the prompt cache saves, what compaction costs |
+| [Voice Desk](apps/voice-desk/README.md) `hc.voice-desk` | Experimental: run your sessions in a voice call, with a Mac app you build yourself |
 
-## Install and verify
+## Install
 
-Requirements:
-
-- Node.js 22.19 or newer;
-- macOS or a compatible Unix environment for local process discovery;
-- optional: Pi, Rex, SSH, and tmux for live Session discovery and control.
-
-Clone with its source children, then install and verify:
+You need a Mac (Linux may work; it is untested), a model provider that Pi Roam can sign in to, and `npm`. Pi Roam runs `npm` when it adds plugins, but its installer does not bring it: if `npm -v` finds nothing, first install [Node.js](https://nodejs.org), then open a new terminal and, if Pi Roam already runs, `pi-roam restart`. Install Pi Roam 1.12 or newer if you don't have it, then add HyperCarrier:
 
 ```sh
-git clone --recurse-submodules https://github.com/deephbz/HyperCarrier-alpha.git
-cd HyperCarrier-alpha
-npm ci
-npm test
-npm run build:ampi
-npm run build:trace-viewer
+curl -fsSL https://pi.dev/roam/install.sh | sh
+pi-roam start
+pi-roam plugin install git:github.com/deephbz/HyperCarrier-alpha@v0.3.0-alpha.1
 ```
 
-Start AmPi with `npm start`. Start Trace Viewer with
-`npm run start:trace-viewer`. Each app prints its local URL. Keep the AmPi
-access URL private.
+If the shell doesn't find `pi-roam`, open a new terminal: it is in `~/.local/bin`. `pi-roam start` prints the link that opens it in
+your browser. The install shows what it found and asks before it adds anything; it needs no restart. All six plugins load, and
+none needs settings to work.
 
-The app tests use synthetic fixtures. A live receipt, successful build, or
-passing test does not establish full UX acceptance.
+**Then take ten minutes for [your chief of staff](apps/chief-of-staff/START.md).** To look around first, open Coding: Gardens, AmPi
+and Studies are in its sidebar, and under ⌘K.
 
-## Source and package identity
+You don't want one of them? Turn it off by its name: `pi-roam plugin off hc.studies`. None needs another.
 
-The exporter preserves selected source files, child Git links, package
-workspaces, and generated provenance. Read package manifests, Git metadata,
-npm registry data, and the linked GitHub release for current artifact identity.
-Do not infer a package version from this generated checkout.
+## What it does with your data
 
-Alpha is a sanitized projection of a selected HyperCarrier source revision.
-Its generated commit can have a different identity from the source commit;
-`RELEASE-PROVENANCE.json` records the exact source and child revisions.
+- Everything runs in your own Pi. HyperCarrier has no server and no telemetry.
+- Your conversations go to the model provider you chose, as in any Pi Roam session. AmPi's Arc sends a conversation to a
+  model only when you press Build. Two parts reach further, both off until you set them up: a Voice Desk call sends your
+  voice, and what it reads from your sessions, to OpenAI or Google; a chief of staff's mailbox talks to the host you name.
+- Agents in your sessions can read and message your other sessions (AmPi's reach tools), also when somebody you invited
+  asks them to. If you don't want that, turn `hc.ampi` off.
+- AmPi ends a shell command of an agent after 60 minutes unless the command names a time limit, and keeps it from opening an
+  editor or a pager.
+- Studies reads the agent logs on this machine (Pi, Pi Roam, Codex, Claude Code, and the Magpie gateway's ledger if
+  you have one). Only an owner of the Pi can open it.
+- A chief of staff's clock spends money on your model: each wake-up is a run of the agent, often many requests. It is off until you set it.
 
-## Pi packages
+## Update and undo
 
-The independent [`@hypercarrier/rarebit`](packages/hc-rarebit/README.md)
-package provides sparse conversational selection and the `rarebit` CLI. Its
-optional model call can select the latest selected user message and assistant
-stop. Pi JSONL remains the source authority.
-
-[`packages/hc-auto-compact`](packages/hc-auto-compact/README.md) provides the
-Auto Compact extension. Load it from this checkout:
+A tag stays at its version. To move to another one, remove this source and install the new tag. Your sessions, gardens
+and settings stay.
 
 ```sh
-pi -e "$PWD/packages/hc-auto-compact/src/extension.mjs"
+pi-roam plugin remove git:github.com/deephbz/HyperCarrier-alpha@v0.3.0-alpha.1
 ```
 
-Use `/auto-compact status` in Pi to inspect its settings and runtime state.
-The extension delegates compaction to Pi. [`packages/pi-cache-goblin`](packages/pi-cache-goblin/README.md)
-provides a separate prompt-cache policy. [`packages/systemp-prompt-audit`](packages/systemp-prompt-audit/README.md)
-captures a local prompt snapshot for deterministic review.
+If HC Home is your Start app, first choose Home, Pi Roam's own, in Settings → Preferences → This Pi → Start app; without that, Pi Roam opens
+Coding. After that, Pi Roam is as it was. What stays on disk is listed in
+[the changelog](CHANGELOG.md#undo).
 
-## Terminal and local tools
+## Work on it
 
-The `config/` directory contains an optional Ghostty example. It has no
-runtime state or personal configuration. Follow
-[`config/README.md`](config/README.md) before copying settings.
-
-[`whereami`](tools/whereami/README.md) is a standalone Python CLI for local
-host and client orientation. Its output can expose private machine data; review
-it before sharing. [`tools/tpm`](tools/tpm/README.md) contains reusable
-procedures for a private Markdown context store. Keep personal policy, source
-inventories, results, and runtime state outside this checkout.
-
-See each tool README for its trust boundary and removal steps.
-
-Validate the copied configuration without changing your defaults:
+Node 26.15.1 or newer.
 
 ```sh
-ghostty +validate-config --config-file="$PWD/config/ghostty.example.config"
+git clone https://github.com/deephbz/HyperCarrier-alpha.git && cd HyperCarrier-alpha
+npm install --ignore-scripts
+npm run check   # types and Pi Roam's own plugin check, for each plugin
+npm test        # each test starts a Pi of its own and never touches yours
+pi-roam plugin install "$PWD"   # to run your copy
 ```
 
-## Contributing
+Each plugin is one folder that stands alone. [Names](docs/CONCEPTS.md) says what each word means here. [CONTRIBUTING.md](CONTRIBUTING.md) says how a change gets in.
 
-Read [Contributing](CONTRIBUTING.md), [Architecture](docs/ARCHITECTURE.md),
-[Concepts](docs/CONCEPTS.md), and [Known limitations](docs/KNOWN-LIMITATIONS.md)
-before proposing a change.
+## Looking for the earlier HyperCarrier?
+
+Until version 0.1 this repository held a separate AmPi server, Trace Viewer and packages for Pi in a terminal. They
+are frozen: no fixes, no releases. The code is at
+[v0.1.23](https://github.com/deephbz/HyperCarrier-alpha/tree/v0.1.23).
+
+MIT license. [Report a security problem](SECURITY.md).

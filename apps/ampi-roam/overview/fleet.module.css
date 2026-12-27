@@ -1,0 +1,146 @@
+/* The fleet Timeline page, after the original cos.css: header, toolbar, axis, 56px lanes, inspector, range brush.
+   The page fills the board's scroll rail as a flex column, so the lanes scroll inside and the brush stays at the bottom.
+   The rail and its column belong to board/board.module.css; this override applies only while the Timeline is mounted. */
+[data-ampi-scroll]:has(> * > .fleet) {
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+[data-ampi-scroll]:has(> * > .fleet) > * {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	width: 100%;
+}
+.fleet {
+	--fleet-text: var(--ampi-text, var(--semantic-color-text-primary, CanvasText));
+	--fleet-muted: var(--ampi-muted, var(--semantic-color-text-secondary, GrayText));
+	--fleet-line: var(--ampi-line, color-mix(in srgb, var(--fleet-text) 15%, transparent));
+	--fleet-accent: var(--ampi-accent, light-dark(#086854, #6edabe));
+	--fleet-wash: color-mix(in srgb, var(--fleet-accent) 9%, transparent);
+	--fleet-side: color-mix(in srgb, var(--fleet-text) 4%, transparent);
+	--fleet-attn: light-dark(#b25a00, #ffb35c);
+	--fleet-ok: light-dark(#2f7d32, #7fd483);
+	--fleet-label: 13.75rem;
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	/* Scrolls only when its height cannot hold three lanes; the brush then sticks to its bottom. */
+	overflow: hidden auto;
+	overscroll-behavior: contain;
+	color: var(--fleet-text);
+	font-size: 0.8125rem;
+	font-variant-numeric: tabular-nums;
+	container-type: inline-size;
+}
+.fleet a { color: var(--fleet-muted); text-decoration: none; }
+.fleet a:hover { color: var(--fleet-accent); text-decoration: underline; }
+.fleet a:focus-visible, .fleet button:focus-visible { outline: 2px solid var(--fleet-accent); outline-offset: 2px; }
+.header { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 1rem; min-height: 3.25rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--fleet-line); }
+.header h1 { font-size: 1rem; font-weight: 500; margin: 0; }
+.meta { color: var(--fleet-muted); font-size: 0.75rem; min-width: 0; }
+.meta strong { color: var(--fleet-text); font-weight: 500; }
+.spacer { flex: 1; }
+.fleet button { padding: 0.1875rem 0.5rem; border: 1px solid var(--fleet-line); border-radius: 0.25rem; background: transparent; color: inherit; font: inherit; min-width: 1.75rem; cursor: pointer; }
+.fleet button:disabled { opacity: 0.5; cursor: default; }
+.toolbar, .paging { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem 1.25rem; flex-shrink: 0; }
+.paging { padding-top: 0; color: var(--fleet-muted); font-size: 0.75rem; }
+.toolbar > span:first-child { color: var(--fleet-muted); }
+.toolbar button[aria-current="true"] { background: var(--fleet-wash); color: var(--fleet-accent); border-color: var(--fleet-accent); }
+.toolbar .teams[aria-pressed="true"] { color: var(--fleet-accent); background: var(--fleet-wash); border-color: var(--fleet-accent); font-weight: 600; }
+.toolbar .teams[aria-pressed="false"] { color: var(--fleet-muted); }
+.divider { width: 1px; height: 1rem; background: var(--fleet-line); margin: 0 0.25rem; }
+.caption { color: var(--fleet-muted); margin: 0; padding: 0 1.25rem 0.75rem; font-size: 0.75rem; max-width: 100%; }
+.empty { padding: 2rem 1.25rem; margin: 0; color: var(--fleet-muted); max-width: 76ch; }
+.axis { display: grid; grid-template-columns: var(--fleet-label) minmax(0, 1fr); padding: 0.5rem 1.25rem; background: var(--fleet-side); font-size: 0.75rem; color: var(--fleet-muted); flex-shrink: 0; }
+.axis > div { display: flex; justify-content: space-between; gap: 0.5rem; }
+.axis time { white-space: nowrap; }
+.axis time:nth-child(3) { text-align: center; }
+.tickShort { display: none; }
+.fleet > * { flex-shrink: 0; }
+.fleet > .scroll { flex: 1 1 0; min-height: calc(3 * 3.5rem); overflow: auto; overscroll-behavior: contain; }
+.row { display: grid; grid-template-columns: var(--fleet-label) minmax(0, 1fr); padding: 0 1.25rem; align-items: center; }
+.row:nth-child(even) { background: var(--fleet-side); }
+/* Members of an expanded Team share one rule along their labels; the leader row comes first (fleet.ts). */
+.row[data-member] .label { border-left: 2px solid var(--fleet-line); padding-left: 0.5rem; }
+.row[data-member="first"], .row[data-member="only"] { box-shadow: inset 0 1px 0 var(--fleet-line); }
+.row[data-waiting] .label { border-left: 2px solid var(--fleet-attn); padding-left: 0.5rem; }
+.label { min-width: 0; padding-right: 1rem; display: flex; flex-direction: column; }
+.label > a { color: var(--fleet-text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label > span { font-size: 0.75rem; color: var(--fleet-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Fixed width keeps the rest of the line still while the range changes. */
+.total { display: inline-block; min-width: 6ch; text-align: right; color: var(--fleet-text); font-weight: 500; }
+.label a.wait { color: var(--fleet-attn); font-weight: 500; }
+.label a.fresh { color: var(--fleet-accent); }
+.live { color: var(--fleet-ok); }
+.row svg { width: 100%; height: 3.5rem; overflow: hidden; display: block; }
+.duration { stroke: var(--fleet-muted); stroke-width: 1; stroke-dasharray: 2 4; opacity: 0.45; vector-effect: non-scaling-stroke; }
+.now { stroke: var(--fleet-muted); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.band { fill: var(--fleet-color, #537bbb); }
+.row svg a:hover .band, .row svg a:focus .band { stroke: var(--fleet-text); stroke-width: 1; vector-effect: non-scaling-stroke; }
+/* One categorical palette. Each solid mark exceeds 3:1 against white and #17171a. */
+.band[data-color="0"] { --fleet-color: #537bbb; }
+.band[data-color="1"] { --fleet-color: #ab6698; }
+.band[data-color="2"] { --fleet-color: #478b80; }
+.band[data-color="3"] { --fleet-color: #ab743b; }
+.band[data-color="4"] { --fleet-color: #8474b5; }
+.band[data-color="5"] { --fleet-color: #a96c64; }
+.inspector { min-height: 2.75rem; padding: 0.75rem 1.25rem; border-top: 1px solid var(--fleet-line); color: var(--fleet-muted); font-size: 0.75rem; overflow-wrap: anywhere; flex-shrink: 0; }
+.range { position: sticky; bottom: 0; z-index: 1; flex: none; padding: 0.5rem 1.25rem 1rem; color: var(--fleet-muted); font-size: 0.75rem; background: var(--ampi-surface, Canvas); }
+.brush { position: relative; height: 2.5rem; margin: 0 0.375rem; background: var(--fleet-side); touch-action: none; user-select: none; cursor: crosshair; }
+.brush > svg { display: block; width: 100%; height: 2.5rem; pointer-events: none; }
+.brush > svg path { fill: var(--fleet-muted); opacity: 0.5; }
+.window { position: absolute; top: 0; bottom: 0; min-width: 1px; border: 1px solid var(--fleet-accent); cursor: grab; }
+.window::before { content: ""; position: absolute; inset: 0; background: var(--fleet-accent); opacity: 0.12; pointer-events: none; }
+.window:active { cursor: grabbing; }
+.fleet .handle { position: absolute; top: -1px; bottom: -1px; width: 0.75rem; min-width: 0; padding: 0; border: 1px solid var(--fleet-accent); border-radius: 2px; background: var(--ampi-surface, Canvas); cursor: ew-resize; touch-action: none; }
+/* The board's 44px touch rule must not turn the handles into boxes: keep the 12px handle, widen only its hit area. */
+.fleet .brush .handle[role="slider"] { min-width: 0; min-height: 0; }
+.handle::after { content: ""; position: absolute; top: 0.75rem; bottom: 0.75rem; left: 0.25rem; border-left: 2px solid var(--fleet-accent); }
+.handle[data-brush-mode="start"] { left: -0.375rem; }
+.handle[data-brush-mode="end"] { right: -0.375rem; }
+.brushCaption { margin-top: 0.5rem; min-height: 1rem; }
+@container (max-width: 1100px) {
+	.fleet { --fleet-label: 10.75rem; }
+	.axis, .row { padding-left: 1rem; padding-right: 1rem; }
+	.axis time:nth-child(2), .axis time:nth-child(4) { display: none; }
+}
+@media (width < 48rem), (pointer: coarse) {
+	/* 44px wide, grown into the window only, so it never bleeds past the brush edges. */
+	.handle::before { content: ""; position: absolute; top: -2px; bottom: -2px; width: 2.75rem; }
+	.handle[data-brush-mode="start"]::before { left: -1px; }
+	.handle[data-brush-mode="end"]::before { right: -1px; }
+}
+/* A phone, after the original cos.css (max-width: 600px): a narrower label column and three short axis labels when the
+   time area can hold them, else the endpoint alone; the page never scrolls sideways. */
+@container (max-width: 600px) {
+	.fleet { --fleet-label: 8.25rem; }
+	.header, .toolbar, .paging, .caption, .inspector, .range { padding-left: 0.625rem; padding-right: 0.625rem; }
+	/* The count line wraps below the name and Refresh, as the original phone header. */
+	.header { row-gap: 0.25rem; }
+	.header > .meta { order: 1; flex-basis: 100%; }
+	.toolbar { gap: 0.375rem; }
+	.axis, .row { padding-left: 0.625rem; padding-right: 0.625rem; }
+	/* The original phone layout: the section is the one scroller, so a tall header cannot squeeze the lanes to nothing;
+	   the axis sticks to its top and the range brush to its bottom. */
+	.fleet > .scroll { flex: none; min-height: 0; overflow: visible; }
+	.axis { position: sticky; top: 0; z-index: 1; background: linear-gradient(var(--fleet-side), var(--fleet-side)), var(--ampi-surface, Canvas); }
+	/* The original's measured limit: three tracks of two 4.7em lines plus two 2/3em gaps need 15.4334em. */
+	.axis > div { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0.666667em; container-type: inline-size; }
+	.axis time { min-width: 0; white-space: normal; overflow-wrap: break-word; }
+	.axis time:last-child { text-align: right; }
+	.tickFull { display: none; }
+	.tickShort { display: inline; }
+	.label { padding-right: 0.375rem; }
+	.label > span { font-size: 0.6875rem; }
+}
+@container (width < 15.4334em) {
+	.axis time:not(:last-child) { display: none; }
+}
+@container (max-width: 340px) {
+	.fleet { --fleet-label: 7rem; }
+}

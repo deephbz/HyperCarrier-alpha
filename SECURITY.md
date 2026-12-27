@@ -1,22 +1,16 @@
 # Security
 
-HyperCarrier is an experimental, single-user, local-first Alpha. Do not expose
-its HTTP services directly to an untrusted network.
+Report a vulnerability privately with
+[GitHub's form](https://github.com/deephbz/HyperCarrier-alpha/security/advisories/new). Do not open an issue for it, and
+leave out private session content. We fix the newest release only.
 
-## Reporting a vulnerability
+What to know before you install:
 
-Use GitHub's private vulnerability-reporting or Security Advisory flow for the
-repository. Do not include credentials, private session content, or other
-sensitive evidence in a public issue.
-
-## Data boundary
-
-- Raw Pi sessions, tool calls, runtime records, and local Project files remain
-  on the operator's machine unless an explicitly configured model provider is
-  called.
-- An explicitly configured Rarebit model receives the complete selected user
-  and assistant Rarebit prose under the configured summary policy. Review that
-  provider's privacy terms before enabling synthesis for sensitive work.
-- Example configuration contains synthetic identities. Keep real Project
-  records, generated summaries, and system-prompt snapshots and reviews out of
-  Git.
+- A Pi Roam plugin's server code runs with your rights on your machine, as any program you start does. These six do.
+- Agents can read and write to every session their owner can (AmPi's reach tools). So a person you let write in one of your
+  sessions can ask its agent about the others: turn `hc.ampi` off before you share. A message from another agent or from a
+  mailbox is marked with its sender. That is a label, not a barrier against a hostile text.
+- A garden's code is written by an agent. It runs in a Node process without file, network or child-process access, for 2
+  seconds, and the browser gets checked data only.
+- The Voice Desk command listens on the Pi's private socket, which only your user can open. The Mac app is built and signed on
+  your machine.

@@ -1,0 +1,26 @@
+{
+	"name": "hc-ampi",
+	"version": "0.1.0",
+	"description": "What needs you across all sessions, what ran and what it cost, and the words behind every claim. Lets agents work in teams, reach other sessions and write their own compaction.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
+	"license": "MIT",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.11.0"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-roam": "1.12.0",
+		"@types/node": "22.19.19",
+		"typescript": "7.1.1-rc"
+	},
+	"scripts": {
+		"check": "tsc -p . && pi-roam plugin check .",
+		"test": "node ci/tests.mjs unit"
+	}
+}

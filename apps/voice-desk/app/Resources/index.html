@@ -1,0 +1,88 @@
+<!doctype html><meta charset=utf-8>
+<style>
+:root{color-scheme:dark light;--fg:#f4f4f6;--dim:#a0a0ab;--bg:rgba(24,24,28,.94);--line:rgba(255,255,255,.1)}
+@media(prefers-color-scheme:light){:root{--fg:#1b1b20;--dim:#6a6a75;--bg:rgba(250,250,252,.96);--line:rgba(0,0,0,.1)}}
+*{box-sizing:border-box;margin:0}html,body{height:100%;background:transparent;overflow:hidden;font:13px/1.45 -apple-system,system-ui;color:var(--fg);-webkit-user-select:none;cursor:default}
+#p{height:100%;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+#bar{display:flex;align-items:center;gap:10px;padding:0 10px 0 12px;height:58px;flex:none}
+#orb{width:32px;height:32px;border-radius:50%;flex:none;background:radial-gradient(circle at 35% 30%,#9ec5ff,#3b6ff5 60%,#2446b8);transform:scale(calc(.82 + var(--l,0)*.35));transition:transform .08s linear,background .3s}
+.speaking #orb{background:radial-gradient(circle at 35% 30%,#e0c4ff,#8b4df0 60%,#5a25b5)}
+.working #orb{background:radial-gradient(circle at 35% 30%,#ffe3a8,#ee9b21 60%,#b36a08)}
+.connecting #orb{opacity:.5}.muted #orb,.error #orb{background:#777}.error #orb{background:#d04545}
+#t{flex:1;min-width:0}#s{font-weight:600}#c{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+button{all:unset;height:30px;min-width:30px;padding:0 8px;border-radius:9px;text-align:center;font-size:12px;box-sizing:border-box;line-height:30px;color:var(--fg)}
+button:hover{background:var(--line)}button:focus-visible{outline:2px solid #3b6ff5}#mute.on{background:#d04545;color:#fff}
+#log{display:none;flex:1;overflow-y:auto;border-top:1px solid var(--line);padding:10px 14px;-webkit-user-select:text}.open #log{display:block}
+#log p{margin:0 0 8px;overflow-wrap:anywhere}#log b{display:block;font-size:11px;color:var(--dim);font-weight:600}#log .tool{color:var(--dim);font-size:12px}
+</style>
+<div id=p class=connecting><div id=bar><div id=orb></div><div id=t><div id=s role=status>Connecting</div><div id=c></div></div>
+<button id=mute title="Mute (⌃⌥M)">Mute</button><button id=new title="New conversation: the model forgets this one">New</button><button id=more title="Show the transcript">Log</button><button id=end title="End (⌃⌥V)">End</button></div><div id=log></div></div>
+<audio id=a autoplay></audio>
+<script>
+const $=i=>document.getElementById(i),host=(k,v={})=>webkit.messageHandlers.host.postMessage({k,...v});
+let pc,mic,track,muted=false,state='connecting',meters=[],ac,loaded,gen=0;
+const NAMES={connecting:'Connecting',listening:'Listening',speaking:'Speaking',working:'Working in Pi',error:'Problem'};
+function show(){const p=$('p'),o=p.classList.contains('open');p.className=(muted&&state!=='error'?'muted':state)+(o?' open':'');$('s').textContent=muted&&state!=='error'?'Muted':NAMES[state]||state}
+window.ui={state(s,c){state=s;if(c!==undefined)$('c').textContent=c;show()},caption(c){$('c').textContent=c},clear(){$('log').textContent='';$('c').textContent=''},
+ line(who,text){const l=$('log'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40,p=document.createElement('p');if(who==='tool'){p.className='tool';p.textContent=text}else{const b=document.createElement('b');b.textContent=who==='user'?'You':'Pi Voice';p.append(b,text)}l.append(p);while(l.children.length>300)l.firstChild.remove();if(end)l.scrollTop=l.scrollHeight},
+ mute(m){muted=m;if(track)track.enabled=!m;$('mute').classList.toggle('on',m);$('mute').textContent=m?'Muted':'Mute';show()},
+ level(v){$('orb').style.setProperty('--l',Math.min(1,v*6))}};
+$('mute').onclick=()=>host('mute');$('new').onclick=()=>host('new');$('end').onclick=()=>host('end');$('more').onclick=()=>{const o=$('p').classList.toggle('open');host('expand',{on:o})};
+function meter(stream){const n=ac.createAnalyser();n.fftSize=1024;ac.createMediaStreamSource(stream).connect(n);const b=new Float32Array(1024);return()=>{n.getFloatTimeDomainData(b);let s=0;for(const x of b)s+=x*x;return Math.sqrt(s/b.length)}}
+setInterval(()=>{if(pc)ui.level(Math.max(meters[1]?.()||0,muted?0:meters[0]?.()||0))},60);
+const constraints={audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}};
+async function micStream(wav){if(!wav)return navigator.mediaDevices.getUserMedia(constraints);
+ await wakeAudio();const src=ac.createBufferSource(),raw=Uint8Array.from(atob(wav),c=>c.charCodeAt(0));src.buffer=await ac.decodeAudioData(raw.buffer);const d=ac.createMediaStreamDestination();src.connect(d);window.testSource=src;return d.stream}
+// WebKit lets the page's audio run only while it captures.
+const wakeAudio=async()=>{await Promise.race([ac.resume(),new Promise(r=>setTimeout(r,800))]);if(ac.state!=='running')host('log',{m:'audio context is '+ac.state})};
+window.rtc={async start(wav,channel='oai-events'){const g=++gen;this.stop(true);meters=[];
+ try{ac??=new AudioContext();if(!mic||mic.getTracks().some(t=>t.readyState==='ended'))mic=await micStream(wav);if(g!==gen)return;await wakeAudio();
+ track=mic.getAudioTracks()[0];track.enabled=!muted;const c=pc=new RTCPeerConnection();meters[0]=meter(mic);
+ c.ontrack=e=>{if(e.track.kind!=='audio')return;$('a').srcObject=e.streams[0]||new MediaStream([e.track]);$('a').play().catch(x=>host('log',{m:'play '+x}));let v=0;meters[1]=()=>v;const poll=setInterval(async()=>{if(c!==pc)return clearInterval(poll);(await e.receiver.getStats()).forEach(r=>{if(r.type==='inbound-rtp')v=r.audioLevel||0})},100)};
+ c.oniceconnectionstatechange=()=>host('log',{m:'ice '+c.iceConnectionState});c.onconnectionstatechange=()=>{if(c===pc)host('pc',{s:c.connectionState})};c.addTrack(track,mic);if(channel==='events')c.addTransceiver('video',{direction:'recvonly'});
+ const wire=dc=>{dc.binaryType='arraybuffer';dc.onclose=()=>{if(c===pc&&dc===this.dc)host('closed')};
+ dc.onmessage=e=>{const m=typeof e.data==='string'?e.data:new TextDecoder().decode(e.data);if(c===pc)host('event',{m})};
+ dc.onopen=()=>{this.dc=dc;if(window.testSource)try{testSource.start(ac.currentTime+(channel==='events'?6:0))}catch{}};if(dc.readyState==='open')dc.onopen()};
+ // Gemini sends its events on a channel it opens itself.
+ c.ondatachannel=e=>wire(e.channel);wire(this.dc=c.createDataChannel(channel));
+ await c.setLocalDescription(await c.createOffer());if(g===gen)host('offer',{sdp:c.localDescription.sdp})}
+ catch(e){if(g===gen)host('fail',{m:e.name==='NotAllowedError'?'microphone':String(e)})}},
+ async answer(sdp){try{await pc.setRemoteDescription({type:'answer',sdp})}catch(e){host('fail',{m:String(e)})}},
+ send(m){try{this.dc.send(m)}catch(e){host('log',{m:'send '+e})}},
+ // Plays a recording to the other side only, over the microphone.
+ async whisper(wav){const c=pc,s=c?.getSenders?.().find(s=>s.track?.kind==='audio');if(!s)return;try{const src=ac.createBufferSource();src.buffer=await ac.decodeAudioData(Uint8Array.from(atob(wav),x=>x.charCodeAt(0)).buffer);const d=ac.createMediaStreamDestination(),m=ac.createMediaStreamSource(mic);m.connect(d);src.connect(d);
+  await s.replaceTrack(d.stream.getAudioTracks()[0]);src.onended=()=>setTimeout(()=>{if(c===pc)s.replaceTrack(track);m.disconnect();host('whispered')},300);src.start()}catch(e){host('log',{m:'whisper '+e});host('whispered')}},
+ // Says goodbye first, so the server ends its side at once.
+ finish(m,keepMic){const c=pc;if(c&&this.dc?.readyState==='open'){this.send(m);$('a').srcObject=null;c.getSenders().forEach(s=>s.replaceTrack(null).catch(()=>{}));setTimeout(()=>c.close(),400);pc=undefined}this.stop(keepMic)},
+ stop(keepMic){const c=pc;pc=undefined;c?.close();if(!keepMic){gen++;mic?.getTracks().forEach(t=>t.stop());mic=undefined;track=undefined;ui.level(0);
+ // Nothing of the sound outlives a call: the next one opens it as it is then.
+ ac?.close();ac=undefined;loaded=undefined;meters=[]}}};
+// A WebSocket with 16 kHz PCM up and 24 kHz down, for Gemini 4 Live.
+const WORKLET=`registerProcessor('up',class extends AudioWorkletProcessor{constructor(){super();this.o=new Int16Array(640);this.n=0;this.p=0;this.s=0;this.c=0}
+process(i){const x=i[0][0];if(!x)return true;const r=sampleRate/16000;for(const v of x){this.s+=v;this.c++;this.p++;if(this.p>=r){this.p-=r;const y=Math.max(-1,Math.min(1,this.s/this.c));this.s=0;this.c=0;this.o[this.n++]=y*32767;if(this.n===640){this.port.postMessage(this.o.slice());this.n=0}}}return true}})`;
+const b64=b=>{let s='';const u=new Uint8Array(b.buffer,b.byteOffset,b.byteLength);for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s)};
+window.pcm={async start(wav,token,setup){const g=++gen;this.stop(true);meters=[];this.told=false;
+ try{ac??=new AudioContext();if(!mic||mic.getTracks().some(t=>t.readyState==='ended'))mic=await micStream(wav);if(g!==gen)return;await wakeAudio();
+ track=mic.getAudioTracks()[0];track.enabled=!muted;meters[0]=meter(mic);
+ await(loaded??=ac.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'}))));if(g!==gen)return;
+ const w=pc=new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(token));w.binaryType='arraybuffer';
+ let ready=false;const up=this.up=new AudioWorkletNode(ac,'up',{numberOfOutputs:0,channelCount:1,channelCountMode:'explicit'});this.src=ac.createMediaStreamSource(mic);this.src.connect(up);
+ up.port.onmessage=e=>{if(ready&&w.readyState===1)w.send(JSON.stringify({realtimeInput:{audio:{data:b64(e.data),mimeType:'audio/pcm;rate=16000'}}}))};
+ const out=this.out=ac.createAnalyser();out.fftSize=1024;out.connect(ac.destination);const b=new Float32Array(1024);meters[1]=()=>{out.getFloatTimeDomainData(b);let s=0;for(const x of b)s+=x*x;return Math.sqrt(s/b.length)};
+ w.onopen=()=>w.send(JSON.stringify(setup));
+ w.onclose=e=>{if(w===pc)host('closed',{c:e.code,m:e.reason})};
+ w.onmessage=e=>{if(w!==pc)return;const m=JSON.parse(typeof e.data==='string'?e.data:new TextDecoder().decode(e.data)),c=m.serverContent;
+  if(m.setupComplete){ready=true;if(window.testSource){try{testSource.start()}catch{}}}
+  if(c?.interrupted)this.hush();
+  for(const p of c?.modelTurn?.parts||[])if(p.inlineData){this.play(p.inlineData.data);delete p.inlineData}
+  if(m.setupComplete||m.toolCall||m.goAway||m.sessionResumptionUpdate||m.usageMetadata||c?.inputTranscription||c?.outputTranscription||c?.turnComplete||c?.interrupted)host('event',{m:JSON.stringify(m)})}}
+ catch(e){if(g===gen)host('fail',{m:e.name==='NotAllowedError'?'microphone':String(e)})}},
+ at:0,now:new Set(),
+ play(data){const u=Uint8Array.from(atob(data),c=>c.charCodeAt(0)),x=new Int16Array(u.buffer,0,u.length>>1);if(!x.length)return;const buf=ac.createBuffer(1,x.length,24000),y=buf.getChannelData(0);for(let i=0;i<x.length;i++)y[i]=x[i]/32768;
+  const s=ac.createBufferSource();s.buffer=buf;s.connect(this.out);this.at=Math.max(this.at,ac.currentTime+.04);s.start(this.at);this.at+=buf.duration;if(!this.now.size){host('playing',{on:true});if(!this.told){this.told=true;const c=ac;setTimeout(()=>{if(c===ac)host('log',{m:`sound ${c.state} ${c.sampleRate} level ${(meters[1]?.()||0).toFixed(3)}`})},400)}};this.now.add(s);s.onended=()=>{if(this.now.delete(s)&&!this.now.size)host('playing',{on:false})}},
+ hush(){const all=[...this.now];this.now.clear();this.at=0;for(const s of all)try{s.stop()}catch{};if(all.length)host('playing',{on:false})},
+ send(m){if(pc?.readyState===1)pc.send(m)},
+ stop(keepMic){this.hush();this.up?.port.close();this.src?.disconnect();this.out?.disconnect();this.up=this.src=this.out=undefined;rtc.stop(keepMic)}};
+navigator.mediaDevices?.addEventListener?.('devicechange',async()=>{if(!pc||window.testSource)return;try{const m=await navigator.mediaDevices.getUserMedia(constraints),t=m.getAudioTracks()[0];t.enabled=!muted;if(pc.getSenders)await pc.getSenders().find(s=>s.track?.kind==='audio').replaceTrack(t);else{const n=ac.createMediaStreamSource(m);pcm.src.disconnect();n.connect(pcm.up);pcm.src=n}mic.getTracks().forEach(x=>x.stop());mic=m;track=t;meters[0]=meter(m);host('log',{m:'microphone is '+t.label})}catch(e){host('log',{m:'device change '+e})}});
+host('ready');
+</script>

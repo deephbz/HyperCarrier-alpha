@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hc.home",
+	"version": "0.1.0",
+	"title": "HC Home",
+	"description": "A Home with one session on top and your apps below it, and that session one press away from everywhere.",
+	"requires": ["pi.coding", "pi.sessions", "pi.transcript", "pi.html-widgets", "pi.home"]
+}

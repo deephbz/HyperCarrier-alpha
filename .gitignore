@@ -1,27 +1,5 @@
 .DS_Store
 .env
 .env.*
-!.env.example
-
 node_modules
-coverage/
-dist/
 *.log
-
-.agents/
-.beads/
-.claude/
-.codex/
-.pi/
-
-config/project-registry.local.json
-config/*.private.json
-
-.hypercarrier/
-*.events.jsonl
-key-msg-summary.jsonl
-rarebit.jsonl
-proposals/
-
-# Terminal-theme candidates are generated outside this checkout by default.
-.colorstack-output/

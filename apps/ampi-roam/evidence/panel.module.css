@@ -1,0 +1,496 @@
+/* The evidence reader: the Rarebit pane's toolbar, messages and footer, and the controls Find and Quote share.
+   Values port the original panel (apps/ampi web/src/views/rarebit/rarebit.css, web/src/styles.css): body 13px/20px,
+   UI 12px/16px, messages 0 0 12px apart with no rules, owner messages a right-aligned bubble at most 82% wide, 24px
+   monochrome icons. The accent marks only selection, focus and the primary action. */
+.panel {
+	--quiet: var(--ampi-muted);
+	--soft: color-mix(in srgb, var(--ampi-text) 5%, var(--ampi-surface));
+	--stroke: color-mix(in srgb, var(--ampi-text) 23%, var(--ampi-surface));
+	--bubble: var(
+		--semantic-color-background-fill-secondary,
+		color-mix(in srgb, var(--ampi-text) 7%, var(--ampi-surface))
+	);
+	--font-body: 0.8125rem;
+	--line-body: 1.25rem;
+	--font-ui: 0.75rem;
+	--line-ui: 1rem;
+	color: var(--ampi-text);
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: var(--font-body);
+	line-height: var(--line-body);
+	container: evidence / inline-size;
+}
+.panel ::selection {
+	background: color-mix(in srgb, var(--ampi-accent) 24%, transparent);
+}
+.reader {
+	--toolbar-height: 2.5rem;
+	--list-inset: 0.75rem;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+/* One 40px row: counts, Hide •, Find and the ⋯ menu (the original's .rb-panel-summary). */
+.toolbar {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-height: var(--toolbar-height);
+	box-sizing: border-box;
+	padding-block: 0.25rem;
+	background: var(--ampi-surface);
+	border-bottom: 1px solid var(--ampi-line);
+	font-size: var(--font-ui);
+	line-height: var(--line-ui);
+}
+.counts {
+	flex: 1;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--quiet);
+	font-variant-numeric: tabular-nums;
+}
+.ghost {
+	font: inherit;
+	font-size: var(--font-ui);
+	line-height: var(--line-ui);
+	color: var(--quiet);
+	background: none;
+	border: 0;
+	border-radius: 0.25rem;
+	padding: 0.25rem 0.375rem;
+	min-height: 1.5rem;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+.ghost:enabled:hover,
+.menu > summary:hover,
+a.icon:hover {
+	color: var(--ampi-text);
+	background: var(--soft);
+}
+.ghost:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.ghost[aria-pressed="true"],
+.ghost[aria-expanded="true"] {
+	color: var(--ampi-text);
+	background: var(--soft);
+}
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 1.5rem;
+	height: 1.5rem;
+	padding: 0.25rem;
+	box-sizing: border-box;
+	color: var(--quiet);
+	text-decoration: none;
+	border-radius: 0.25rem;
+}
+.icon svg {
+	flex: none;
+}
+.menu {
+	position: relative;
+	flex: none;
+}
+.menu > summary {
+	list-style: none;
+	display: inline-flex;
+	font-size: 1rem;
+	line-height: 1;
+	cursor: pointer;
+}
+.menu > summary::-webkit-details-marker {
+	display: none;
+}
+.menuPanel {
+	position: absolute;
+	inset-inline-end: 0;
+	top: calc(100% + 0.25rem);
+	z-index: 3;
+	display: grid;
+	gap: 0.75rem;
+	box-sizing: border-box;
+	inline-size: min(20rem, calc(100cqi - 0.5rem));
+	max-block-size: 70vh;
+	overflow: auto;
+	padding: 0.75rem;
+	background: var(--ampi-surface);
+	border: 1px solid var(--ampi-line);
+	border-radius: 0.5rem;
+	box-shadow: 0 0.25rem 1rem color-mix(in srgb, var(--ampi-text) 14%, transparent);
+	font-size: var(--font-ui);
+	line-height: var(--line-ui);
+}
+.menuPanel > section {
+	display: grid;
+	gap: 0.25rem;
+	justify-items: start;
+}
+.menuPanel small {
+	color: var(--quiet);
+	font-size: inherit;
+}
+
+/* Messages: chronological, the newest at the end, as the transcript beside them. */
+.list {
+	padding-block: var(--list-inset);
+}
+@container evidence (max-width: 420px) {
+	.reader {
+		--list-inset: 0.25rem;
+	}
+}
+/* Leave the message and its source actions visible on native scroll-to and keyboard focus. */
+.row,
+.byline :is(button, a) {
+	scroll-margin-block-start: calc(var(--toolbar-height) + var(--list-inset));
+}
+.row {
+	max-width: 76ch;
+	padding: 0 0 0.25rem 0.5rem;
+	margin: 0 0 0.75rem;
+}
+.row[data-kind="user"] {
+	margin-inline-start: auto;
+	max-width: 82%;
+	padding: 0.5rem;
+	border-radius: 0.5rem;
+	background: var(--bubble);
+}
+.byline {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	margin-bottom: 0.25rem;
+	font-size: var(--font-ui);
+	line-height: var(--line-ui);
+	font-variant-numeric: tabular-nums;
+}
+.byline time {
+	color: var(--quiet);
+}
+.row[data-kind="user"] .byline {
+	justify-content: flex-end;
+}
+.row[data-kind="stop"] .mark {
+	color: var(--ampi-text);
+	font-weight: 500;
+}
+.row[data-kind="continuation"] .mark {
+	color: var(--quiet);
+}
+.row[data-kind="error"] .mark,
+.row[data-kind="error"] > .state {
+	color: var(--ampi-error, light-dark(#b3261e, #f2b8b5));
+}
+.actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	margin-inline-start: auto;
+}
+.row[data-kind="user"] .actions {
+	margin-inline-start: 0;
+	order: -1;
+	margin-inline-end: auto;
+}
+.prose {
+	/* As the transcript's chat Markdown (plugins/transcript/answer-markdown.module.css): the UI typeface throughout. */
+	--semantic-typography-prose-primary-font-family: var(--semantic-typography-ui-primary-font-family);
+	--semantic-typography-prose-secondary-font-family: var(--semantic-typography-ui-secondary-font-family);
+	font-size: var(--font-body);
+	line-height: var(--line-body);
+	user-select: text;
+	-webkit-user-select: text;
+}
+.prose > :first-child,
+.prose > * > :first-child {
+	margin-top: 0;
+}
+.prose > :last-child,
+.prose > * > :last-child {
+	margin-bottom: 0;
+}
+/* The original's .md (apps/ampi web/src/styles.css:939-1015): headings at body size, 500; paragraphs 8px apart. */
+.prose :is(p, li, td, th, blockquote, dd, dt) {
+	font-size: var(--font-body);
+	line-height: var(--line-body);
+}
+.prose :is(h1, h2, h3, h4, h5, h6) {
+	font-size: var(--font-body);
+	line-height: var(--line-body);
+	font-weight: 500;
+	letter-spacing: normal;
+	margin: 1rem 0 0.5rem;
+}
+.prose p {
+	margin: 0.5rem 0;
+}
+.prose :is(pre, table) {
+	max-width: 100%;
+	overflow: auto;
+}
+.prose :is(pre, code) {
+	font-size: 0.75rem;
+	line-height: 1.125rem;
+}
+.prose img {
+	max-width: 100%;
+}
+.compaction {
+	margin: 1rem 0 1.5rem;
+	text-align: center;
+	font-size: var(--font-ui);
+	line-height: var(--line-ui);
+	color: var(--quiet);
+}
+.state {
+	margin: 0.75rem 0;
+	color: var(--quiet);
+	font-size: var(--font-ui);
+	line-height: var(--line-ui);
+	max-width: 60ch;
+}
+.row > .state {
+	margin: 0;
+}
+.earlier {
+	display: block;
+	margin: 0 auto 1rem;
+	font: inherit;
+	font-size: var(--font-ui);
+	color: var(--quiet);
+	background: none;
+	border: 1px solid var(--ampi-line);
+	border-radius: 0.375rem;
+	padding: 0.25rem 0.625rem;
+	cursor: pointer;
+}
+.earlier:last-child {
+	margin: 0.25rem auto 0.75rem;
+}
+.footer {
+	position: sticky;
+	bottom: 0;
+	z-index: 2;
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.25rem;
+	padding: 0.5rem 0;
+	background: var(--ampi-surface);
+	border-top: 1px solid var(--ampi-line);
+}
+.seek {
+	flex: 1 1 100%;
+	order: -1;
+	color: var(--quiet);
+	font-size: var(--font-ui);
+	line-height: var(--line-ui);
+}
+.hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+.panel :is(button, a, summary, input, textarea, select):focus-visible {
+	outline: 2px solid var(--ampi-accent);
+	outline-offset: 1px;
+}
+
+/* Controls Find, Quote and the evidence panel's tabs share. */
+.bar,
+.find,
+.quote {
+	box-sizing: border-box;
+	max-width: 70ch;
+}
+.bar,
+.tabs {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.375rem 0.625rem;
+}
+.bar {
+	margin-block: 0.5rem;
+	font-size: var(--font-ui);
+	line-height: var(--line-ui);
+	color: var(--quiet);
+}
+.bar button {
+	font: inherit;
+	min-height: 1.75rem;
+	cursor: pointer;
+	touch-action: manipulation;
+	color: var(--ampi-text);
+	background: var(--ampi-surface);
+	border: 1px solid var(--stroke);
+	padding: 0.25rem 0.625rem;
+	border-radius: 0.375rem;
+}
+.bar button[type="submit"] {
+	color: var(--ampi-accent);
+	border-color: var(--ampi-accent);
+}
+.bar button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+.tabs {
+	border-radius: 0.75rem;
+	padding: 0.1875rem;
+	background: var(--soft);
+	gap: 1px;
+}
+.tabs button {
+	background: transparent;
+	border-color: transparent;
+	color: var(--quiet);
+	padding-inline: 0.625rem;
+}
+.tabs button[aria-pressed="true"] {
+	color: var(--ampi-text);
+	font-weight: 600;
+	background: var(--ampi-surface);
+	border-color: var(--ampi-line);
+}
+.bar input[type="search"],
+.quote textarea {
+	box-sizing: border-box;
+	min-width: 0;
+	font-family: inherit;
+	font-size: max(16px, 1rem);
+	line-height: 1.45;
+	padding: 0.375rem 0.625rem;
+	border-radius: 0.375rem;
+	color: var(--ampi-text);
+	background: var(--ampi-surface);
+	border: 1px solid var(--stroke);
+}
+.bar input[type="search"] {
+	flex: 1 1 8rem;
+}
+.bar input::placeholder {
+	color: var(--quiet);
+	opacity: 1;
+}
+.bar small,
+.find small,
+.hits small {
+	font-size: inherit;
+	color: var(--quiet);
+}
+.quote {
+	margin: 0.5rem 0;
+	padding: 0.75rem;
+	background: var(--soft);
+	border-inline-start: 2px solid var(--stroke);
+	border-radius: 0 0.5rem 0.5rem 0;
+}
+.quote label {
+	display: grid;
+	gap: 0.3125rem;
+	font-size: var(--font-ui);
+	font-weight: 500;
+	margin-bottom: 0.625rem;
+}
+.quote textarea {
+	display: block;
+	width: 100%;
+	font-weight: 400;
+}
+.quote blockquote {
+	max-height: 9rem;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+/* Find: hits separated by a top rule only; ghost buttons, as the original's. */
+.find {
+	padding: 0.25rem 0 0.5rem;
+	font-size: var(--font-ui);
+	line-height: var(--line-ui);
+	border-bottom: 1px solid var(--ampi-line);
+}
+.hits {
+	max-height: 35dvh;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.hits button,
+.hits div {
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	text-align: start;
+	font: inherit;
+	font-size: var(--font-body);
+	line-height: var(--line-body);
+	color: var(--ampi-text);
+	background: none;
+	border: 0;
+	border-top: 1px solid var(--ampi-line);
+	padding: 0.5rem 0.25rem;
+	cursor: pointer;
+}
+.hits div {
+	cursor: default;
+}
+.hits button:hover {
+	background: var(--soft);
+}
+@container evidence (max-width: 560px) {
+	.tabs {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		width: 100%;
+	}
+	.tabs button {
+		padding-inline: 0.25rem;
+	}
+}
+/* Touch: the original's larger body (16px/24px) and 44px targets. */
+@media (pointer: coarse) {
+	.panel {
+		--font-body: 1rem;
+		--line-body: 1.5rem;
+	}
+	.ghost,
+	.icon,
+	.menu > summary,
+	.bar button,
+	.earlier {
+		min-height: 2.75rem;
+		min-width: 2.75rem;
+	}
+	.reader {
+		/* 44px target, two 4px insets and the divider. */
+		--toolbar-height: 3.3125rem;
+	}
+	.bar input[type="search"] {
+		min-height: 2.75rem;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.panel * {
+		transition: none !important;
+	}
+}

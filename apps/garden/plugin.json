@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hc.garden",
+	"version": "0.1.0",
+	"title": "Garden",
+	"description": "One evergreen page per session that its agent keeps as code in git: what stands now, beside the conversation that says what happened.",
+	"requires": ["pi.coding", "pi.sessions", "pi.transcript", "pi.harness"]
+}

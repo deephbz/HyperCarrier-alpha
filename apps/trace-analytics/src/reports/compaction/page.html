@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compaction in local agent logs</title>
+<style>
+  @font-face { font-family:"Paper Mono"; src:url(/*FONT*/) format("woff2"); font-weight:100 900; font-display:block; }
+  :root { --bg:#fbfaf7; --fg:#1d1d1b; --mute:#77756e; --line:#dedbd2; --soft:#f1efe9; --bar:#2e2e2b; --bar2:#b8574a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#191917; --fg:#e8e6df; --mute:#95938b; --line:#3a3934; --soft:#24231f; --bar:#e8e6df; } }
+  body { margin:0; padding:24px 32px 64px; background:var(--bg); color:var(--fg); font:13px/1.55 "Paper Mono", ui-monospace, monospace; max-width:1180px; }
+  h1 { font-size:20px; margin:0 0 4px; line-height:1.3; } h2 { font-size:15px; margin:36px 0 6px; } h3 { font-size:13px; margin:18px 0 4px; }
+  .m { color:var(--mute); } p, li { max-width:920px; } .lead { font-size:13.5px; }
+  .notes { font-size:12.5px; color:var(--mute); max-width:920px; }
+  table { border-collapse:collapse; font-size:12.5px; margin:6px 0; font-variant-numeric:tabular-nums; }
+  td, th { padding:3px 9px; text-align:right; vertical-align:top; } td:first-child, th:first-child { text-align:left; }
+  th { font-weight:600; border-bottom:1px solid var(--line); } th.sp { border-bottom:none; text-align:center; color:var(--mute); font-weight:400; }
+  tr.grp td { border-top:1px solid var(--line); } td.l, th.l { text-align:left; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:0; }
+  .bar { display:inline-block; height:9px; background:var(--bar); vertical-align:0; margin-left:6px; } .bar.h { background:var(--bar2); margin-left:0; }
+  svg { display:block; overflow:visible; } svg text { fill:var(--fg); font-size:11px; } svg .m { fill:var(--mute); } svg .ax { stroke:var(--line); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:28px; }
+  pre { font-size:12px; background:var(--soft); padding:10px 12px; border-radius:6px; overflow:auto; max-width:1100px; }
+  code { font-size:12px; } select { font:inherit; }
+  .wide { max-height:none; border:0; } .wide td:nth-child(3) { max-width:220px; }
+  .scroll { max-height:520px; overflow:auto; border:1px solid var(--line); border-radius:6px; }
+  .scroll table { margin:0; } .scroll th { position:sticky; top:0; background:var(--bg); }
+  .key span.dot { margin-left:12px; } td.nw, #t-model td, #t-model th { white-space:nowrap; }
+  @media (max-width:700px) { body { padding:16px 14px 48px; } .grid2 { grid-template-columns:minmax(0,1fr); } table { display:block; overflow-x:auto; } .scroll table { display:table; } }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<div class="m" id="sub"></div>
+<p class="lead" id="abstract"></p>
+
+<h2>Share of the work</h2>
+<div id="t-share"></div>
+<div class="notes" id="n-share"></div>
+
+<h2>One compaction, by method</h2>
+<div class="scroll wide" id="t-prof"></div>
+<div class="notes" id="n-prof"></div>
+
+<h2>What sets the wait</h2>
+<div class="key m" id="key"></div>
+<div class="grid2"><div id="sc-out"></div><div id="sc-in"></div></div>
+<div id="t-fit"></div>
+<div id="p-unified"></div>
+<div id="t-model"></div>
+<div class="notes" id="n-model"></div>
+
+<h2>Context before and after</h2>
+<div class="grid2"><div id="sc-ctx"></div><div id="t-nth"></div></div>
+
+<h2>What the logs do not show</h2>
+<ul class="notes" id="limits"></ul>
+
+<h2>Methods and reproduction</h2>
+<div class="notes" id="methods"></div>
+<h3>Dataset</h3>
+<div class="notes">One row per compaction. <select id="filter" aria-label="Method"></select> <span id="count"></span></div>
+<div class="scroll"><table id="rows"></table></div>
+
+<script>
+// Renders any window from its data. Findings of one window live in research/compaction/README.md.
+const D = /*DATA*/null;
+const S = D.stats, ROWS = D.rows;
+const $ = (id) => document.getElementById(id);
+const pct = (x, d = 1) => x == null ? "–" : (x * 100).toFixed(d) + "%";
+const k = (x) => x == null ? "–" : Math.round(x / 1000) + "k";
+const n0 = (x) => x == null ? "–" : Math.round(x).toLocaleString("en-US");
+const s0 = (x) => x == null ? "–" : Math.round(x) + " s";
+// A fit has no R² or rank correlation when every compaction has the same wait: a dash.
+const num = (x, d) => Number.isFinite(x) ? x.toFixed(d) : "–";
+const usd = (x) => x == null ? "–" : x < 0.1 ? "$" + x.toFixed(3) : "$" + x.toFixed(2);
+const G = S.groups, SH = S.shares, F = S.fits, U = S.factors.unified;
+const COLOR = { "pi native summary": "#2f6fd6", "pi blackmagic": "#6c4fc4", "codex (user thread)": "#c2408a", "codex (sub-agent)": "#e08bb5", "codex (guardian_review)": "#999999", "claude code": "#b08900", "pi roam own turn": "#1f9d6b", "pi roam summarizer": "#7bbf3f", "pi roam (writer not recorded)": "#5a8f8a" };
+const NAMES = { pi: "pi (all methods)", "codex (user thread)": "codex user threads", "codex (sub-agent)": "codex sub-agents", "codex (guardian_review)": "codex auto-review", "pi roam": "pi roam (all methods)" };
+const seen = S.order.filter((g) => G[g]);
+const dot = (g) => `<span class="dot" style="background:${COLOR[g] ?? "#777"}"></span>`;
+const table = (head, rows) => `<table>${head}${rows.join("")}</table>`;
+const tr = (cells, cls = "") => `<tr${cls && ` class="${cls}"`}>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+const th = (cells) => `<tr>${cells.map((c) => `<th>${c}</th>`).join("")}</tr>`;
+const none = (what) => `<p class="m">${what}</p>`;
+
+// ---- headline
+const pops = Object.entries(SH).filter(([, s]) => s.compactions);
+const costed = pops.filter(([, s]) => s.cost_share != null), timedPops = pops.filter(([, s]) => s.time_share != null);
+const bound = (s, n) => (s[n] < s.compactions ? "at least " : "");
+$("title").textContent = "Context compaction: how often, what it costs, how long it takes";
+$("sub").textContent = `${ROWS.length} compactions in local agent logs · ${S.meta.since.slice(0, 10)} to ${S.meta.until.slice(0, 10)} (${S.meta.days} days)`;
+$("abstract").textContent = !ROWS.length ? "No compaction in this window." : [
+  "An agent compacts its context when it nears the window limit: a model writes a summary, and the conversation continues from it.",
+  costed.length ? `Share of list-price model cost: ${costed.map(([n, s]) => `${NAMES[n] ?? n} ${bound(s, "cost_rows")}${pct(s.cost_share)}`).join(", ")}.` : "No compaction in this window has a recorded cost.",
+  timedPops.length ? `Share of model-call time: ${timedPops.map(([n, s]) => `${NAMES[n] ?? n} ${bound(s, "timed_rows")}${pct(s.time_share)}`).join(", ")}.` : "",
+].filter(Boolean).join(" ");
+
+// ---- shares
+const bar = (x, h) => x == null ? "" : ` <span class="bar" style="width:${Math.min(300, Math.round(x * 900))}px"></span>${h > 0.0005 ? `<span class="bar h" style="width:${Math.min(300, Math.round(h * 900))}px"></span>` : ""}`;
+const lower = (x, s, n) => (x != null && s[n] < s.compactions ? "≥" : "") + pct(x);
+const withHandoff = (s, key, n) => { const x = s[key], h = x == null ? 0 : s[`${key}_with_handoff`] - x; return `${lower(x, s, n)}${h > 0.0005 ? ` + ${pct(h)}` : ""}${bar(x, h)}`; };
+$("t-share").innerHTML = pops.length ? table(`<tr><th>population</th><th>compactions</th><th>sessions with one</th><th>model calls per compaction</th><th>share of input tokens</th><th>share of output tokens</th><th class="l">share of cost</th><th class="l">share of model-call time</th></tr>`,
+  pops.map(([name, s]) => `<tr><td>${NAMES[name] ?? name}</td><td>${s.compactions}</td><td>${s.sessions_with_compaction} of ${n0(s.sessions)}</td><td>${n0(s.per_1000_calls ? 1000 / s.per_1000_calls : null)}</td><td>${lower(s.input_share, s, "token_rows")}</td><td>${lower(s.output_share, s, "token_rows")}</td><td class="l nw">${withHandoff(s, "cost_share", "cost_rows")}</td><td class="l nw">${withHandoff(s, "time_share", "timed_rows")}</td></tr>`)) : none("No compaction in this window.");
+const partial = pops.filter(([, s]) => Math.min(s.token_rows, s.cost_rows, s.timed_rows) < s.compactions);
+$("n-share").innerHTML = `Share = compaction / (compaction + ordinary model calls) of the same population and window. A second figure and the rust bar add pi's handoff turn (an extra agent turn that writes notes before the compaction). Parallel sub-agents overlap, so time shares are shares of work, not of elapsed time. A dash means the logs do not record it.`
+  + (partial.length ? ` ≥ marks a lower bound, because some compactions have no figure: ${partial.map(([n, s]) => `${NAMES[n] ?? n} records tokens on ${s.token_rows}, cost on ${s.cost_rows} and time on ${s.timed_rows} of ${s.compactions}`).join("; ")}.` : "");
+
+// ---- profile
+$("t-prof").innerHTML = seen.length ? table(th(["method", "n", "models", "context before p50", "request input p50", "read from cache p50", "output p50", "wait p50", "wait p90", "output tok/s p50", "cost p50", "context after p50", "after / before", "after a handoff"]),
+  seen.map((g) => { const x = G[g]; return tr([dot(g) + g, x.n, x.models.join(", ") || "–", k(x.ctx_pre_p50), k(x.req_in_p50), pct(x.req_cache_read_share_p50, 0), n0(x.out_p50), s0(x.wall_p50), s0(x.wall_p90), n0(x.out_tps_p50), x.cost_n ? usd(x.cost_p50) : "–", k(x.ctx_next_p50), pct(x.ctx_next_over_pre_p50, 0), x.handoff_n || "–"]); })) : none("No compaction in this window.");
+const unapplied = seen.filter((g) => G[g].not_applied);
+$("n-prof").innerHTML = `<b>Context before</b>: the size the harness reports when it compacts. <b>Wait</b>: request start to compaction result; a compaction that ran in the background did not block the agent for it. <b>Context after</b>: input of the first model request after it. Medians cover the compactions that record the figure. Output tok/s leaves out time to first token where it is known.`
+  + (G["claude code"] ? " Claude Code's request tokens and cost are estimates (summary characters / 3.6; cache state from the gap since the previous call)." : "") + (G["pi blackmagic"] ? " Blackmagic does not keep its cache split, so its cost is the midpoint of all cached and none cached." : "")
+  + (unapplied.length ? ` Compactions that left the context almost as large: ${unapplied.map((g) => `${G[g].not_applied} of ${G[g].n} (${g})`).join(", ")}.` : "");
+
+// ---- charts
+function scatter(el, pts, xl, yl, { w = 540, h = 330, xmax, ymax } = {}) {
+  const L = 44, B = 34, T = 8, Rr = 10;
+  xmax ??= Math.max(...pts.map((p) => p.x)) * 1.05; ymax ??= Math.max(...pts.map((p) => p.y)) * 1.05;
+  const X = (x) => L + (x / xmax) * (w - L - Rr), Y = (y) => h - B - (y / ymax) * (h - B - T);
+  const ticks = (m) => { const st = Math.pow(10, Math.floor(Math.log10(m / 4))); const c = [1, 2, 5].map((f) => f * st).find((s) => m / s <= 6) ?? 10 * st; return Array.from({ length: Math.floor(m / c) + 1 }, (_, i) => i * c); };
+  let s = `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px">`;
+  for (const t of ticks(xmax)) s += `<line class="ax" x1="${X(t)}" x2="${X(t)}" y1="${T}" y2="${h - B}"/><text class="m" x="${X(t)}" y="${h - B + 14}" text-anchor="middle">${t}</text>`;
+  for (const t of ticks(ymax)) s += `<line class="ax" x1="${L}" x2="${w - Rr}" y1="${Y(t)}" y2="${Y(t)}"/><text class="m" x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${t}</text>`;
+  s += `<text class="m" x="${(L + w) / 2}" y="${h - 4}" text-anchor="middle">${xl}</text><text class="m" transform="translate(11 ${(h - B) / 2}) rotate(-90)" text-anchor="middle">${yl}</text>`;
+  for (const p of pts) s += p.diag ? `<line x1="${X(0)}" y1="${Y(0)}" x2="${X(p.x)}" y2="${Y(p.y)}" stroke="var(--mute)" stroke-dasharray="3 3"/>` :
+    `<circle cx="${X(p.x).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="${p.r ?? 3.2}" fill="${p.c}" fill-opacity="${p.o ?? 0.75}"><title>${p.t}</title></circle>`;
+  el.innerHTML = s + "</svg>";
+}
+const chart = (id, pts, ...rest) => pts.some((p) => !p.diag) ? scatter($(id), pts, ...rest) : ($(id).innerHTML = none(`Not recorded in this window: ${rest[0]}, or its wait.`));
+const tip = (r) => `${r.group} · ${r.iso} · ${r.model ?? "model not recorded"}\ncontext before ${n0(r.ctx_pre)} · request in ${n0(r.req_in_total)} · out ${n0(r.req_out)}\nwait ${s0(r.wall_ms == null ? null : r.wall_ms / 1000)} · context after ${n0(r.ctx_next)}`;
+const mark = (r) => ({ c: COLOR[r.group] ?? "#777", t: tip(r) });
+const timed = ROWS.filter((r) => r.wall_ms);
+$("key").innerHTML = seen.map((g) => `${dot(g)}${g}`).join(" ");
+chart("sc-out", timed.filter((r) => r.req_out).map((r) => ({ x: r.req_out / 1000, y: r.wall_ms / 1000, ...mark(r) })), "compaction output (k tokens)", "wait (s)");
+chart("sc-in", timed.filter((r) => r.ctx_pre).map((r) => ({ x: r.ctx_pre / 1000, y: r.wall_ms / 1000, ...mark(r) })), "context before (k tokens)", "wait (s)");
+const both = ROWS.filter((r) => r.ctx_pre && r.ctx_next), widest = Math.max(0, ...both.map((r) => Math.min(r.ctx_pre, r.ctx_next))) / 1000;
+chart("sc-ctx", [{ diag: true, x: widest, y: widest }, ...both.map((r) => ({ x: r.ctx_pre / 1000, y: r.ctx_next / 1000, ...mark(r) }))], "context before (k tokens)", "context after (k tokens)");
+
+// ---- fits
+const fitted = seen.filter((g) => F[g]);
+$("t-fit").innerHTML = fitted.length ? table(`<tr><th>least squares</th><th>timed</th><th class="sp" colspan="2">wait ~ input</th><th class="sp" colspan="4">wait ~ input + output</th><th class="sp" colspan="2">rank correlation with wait</th></tr>` + th(["", "", "s per 1k in", "R²", "fixed s", "s per 1k in", "s per 1k out", "R²", "input", "output"]),
+  fitted.map((g) => { const f = F[g], a = f.wall_vs_input, b = f.wall_vs_input_output; return tr([dot(g) + g, f.n, num(a.s_per_1k_in, 2), num(a.r2, 2), num(b.intercept_s, 0), num(b.s_per_1k_in, 2), num(b.s_per_1k_out, 1), num(b.r2, 2), num(f.spearman_input, 2), num(f.spearman_output, 2)]); })) : none("No method has 8 compactions with input, output and time recorded, so nothing is fitted.");
+$("p-unified").innerHTML = U ? `<p>All methods in one line: wait ≈ ${num(U.a, 0)} s + ${num(U.b, 2)} × output ÷ the model's ordinary decode speed. R² ${num(U.r2, 2)} over ${U.n} compactions; context size alone gives ${num(U.r2_input_only, 2)}.</p>` : "";
+const MT = S.factors.model;
+$("t-model").innerHTML = MT.length ? table(th(["model", "harness", "n", "output p50", "compaction tok/s", "ordinary tok/s", "wait p50", "cost p50"]), MT.map((m) => tr([m.vendor === "not recorded" ? "not recorded" : m.model, m.harness, m.n, n0(m.out_p50), n0(m.tps_p50), n0(m.ordinary_tps), s0(m.wall_p50), usd(m.cost_p50)]))) : "";
+$("n-model").textContent = MT.length ? "Ordinary tok/s: p50 decode speed of the model's ordinary calls with at least 1,500 output tokens in this window (20 calls or more). Models with fewer than 5 compactions are not shown." : "";
+const NT = Object.entries(S.factors.nth);
+$("t-nth").innerHTML = NT.length ? table(`<tr><th>nth in the session</th><th class="sp" colspan="4">output p50 (n)</th><th class="sp" colspan="4">context after p50</th></tr>` + th(["", "#1", "#2", "#3", "#4+", "#1", "#2", "#3", "#4+"]),
+  NT.map(([g, d]) => tr([g, ...[1, 2, 3, 4].map((n) => d[n] ? `${n0(d[n].out_p50)} <span class="m">(${d[n].n})</span>` : "–"), ...[1, 2, 3, 4].map((n) => d[n] ? k(d[n].ctx_next_p50) : "–")]))) : "";
+
+// ---- limits and methods
+const has = (h) => ROWS.some((r) => r.harness === h);
+$("limits").innerHTML = [
+  ...S.limits,
+  "Cost uses list prices for every call, subscription traffic included. A model without a public price has no cost.",
+  "Methods ran on different models, so a difference between methods can be a difference between models.",
+  has("pi") && "Pi logs no start time for its own summarizer. Its wait is the gap since the previous log entry, unless the Magpie ledger has the request. Many Pi compactions log no token usage.",
+  has("codex") && "Codex start times come from the last log line written before the compaction.",
+  has("pi-roam") && "A Pi Roam compaction names its writer only when the conversation's own model wrote it in a logged turn. Otherwise the summarizer, or an older version, wrote it without a usage record.",
+].filter(Boolean).map((x) => `<li>${x}</li>`).join("");
+$("methods").innerHTML = `<p>Window: ${S.meta.since.slice(0, 16)}Z to ${S.meta.until.slice(0, 16)}Z. Left out: ${Object.entries(S.dropped).map(([a, b]) => `${a}: ${b}`).join("; ") || "none"}.</p>
+<p>Reproduce: <code>node bin/trace-analytics.mjs compaction ${S.meta.since.slice(0, 10)} ${S.meta.until.slice(0, 10)}</code>. Derivations: <code>src/analytics/compaction.mjs</code>. What each source records: <code>README.md</code>. Files beside this page: <code>compactions.jsonl</code> (rows), <code>totals.json</code> (denominators), <code>stats.json</code>.</p>`;
+
+// ---- dataset table
+const COLS = [["iso", "time (UTC)"], ["group", "method"], ["model", "model"], ["trigger", "trigger"], ["ctx_pre", "context before"], ["req_in_total", "request in"], ["req_cache_read", "cache read"], ["req_out", "out"], ["wall_ms", "wait s"], ["cost", "cost"], ["ctx_next", "context after"], ["handoff_calls", "handoff calls"], ["tokens_source", "tokens from"]];
+const fmt = (c, r) => c === "wall_ms" ? (r.wall_ms == null ? "–" : (r.wall_ms / 1000).toFixed(1)) : c === "cost" ? (r.cost != null ? usd(r.cost) : r.cost_lo != null ? `${usd(r.cost_lo)}–${usd(r.cost_hi)}` : "–") : c === "group" ? dot(r.group) + r.group : typeof r[c] === "number" ? n0(r[c]) : (r[c] ?? "–");
+$("filter").innerHTML = `<option value="">all methods</option>` + seen.map((g) => `<option>${g}</option>`).join("");
+function rows() {
+  const f = $("filter").value, rs = ROWS.filter((r) => !f || r.group === f);
+  $("count").textContent = `${rs.length} rows`;
+  $("rows").innerHTML = th(COLS.map(([, l]) => l)) + rs.map((r) => tr(COLS.map(([c]) => fmt(c, r)))).join("");
+}
+$("filter").onchange = rows;
+rows();
+</script>
+</body>
+</html>

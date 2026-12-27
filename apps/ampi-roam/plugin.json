@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hc.ampi",
+	"version": "0.1.0",
+	"title": "AmPi",
+	"description": "What needs you across all sessions, what ran and what it cost, and the words behind every claim. Lets agents work in teams, reach other sessions and write their own compaction.",
+	"icon": "task_alt",
+	"requires": ["pi.coding", "pi.sessions", "pi.files", "pi.search", "pi.markdown-documents", "pi.html-widgets", "pi.canvas", "pi.subagents", "pi.providers", "pi.transcript"]
+}

@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hc.voice-desk",
+	"version": "0.1.0",
+	"title": "Voice control",
+	"description": "Lets the Pi Voice Mac app list, read, message, start and stop sessions over the Pi's private local socket, and shows voice usage in the Voice Desk app.",
+	"icon": "monitoring",
+	"requires": ["pi.sessions", "pi.providers", "pi.home"]
+}

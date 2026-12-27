@@ -1,0 +1,23 @@
+{
+  "name": "trace-analytics",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Studies of local coding-agent logs (pi, Codex, Claude Code, Magpie gateway): call speed, prompt-cache TTL, context compaction.",
+  "type": "module",
+  "exports": { "./transcript": "./src/sources/transcript.mjs", "./package.json": "./package.json", "./*": "./*" },
+  "bin": { "trace-analytics": "./bin/trace-analytics.mjs", "sessions": "./bin/sessions.mjs" },
+  "pi": { "extensions": ["./src/pi-extension.mjs"] },
+  "chord": { "plugins": ["roam"] },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "speed": "node bin/trace-analytics.mjs speed",
+    "cache-ttl": "node bin/trace-analytics.mjs cache-ttl",
+    "compaction": "node bin/trace-analytics.mjs compaction"
+  },
+  "devDependencies": {
+    "@earendil-works/chord": "1.5.0",
+    "@earendil-works/pi-ai": "1.5.0",
+    "@earendil-works/pi-durable": "1.5.0",
+    "@earendil-works/pi-schema": "1.5.0"
+  }
+}

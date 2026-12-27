@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hc.cos",
+	"version": "0.1.0",
+	"title": "Chief of Staff",
+	"description": "Wakes one session at the times its clock names and, if you give it a mailbox, when a message arrives there. Comes with the role of a chief of staff to copy.",
+	"requires": ["pi.sessions"]
+}

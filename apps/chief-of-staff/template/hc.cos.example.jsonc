@@ -1,0 +1,19 @@
+// Copy to hc.cos.json in your Pi's config folder (`pi-roam paths` names it). A saved edit applies at once.
+{
+	// The chief of staff's session. The agent in it knows its own id: ask for it, or let it write this file.
+	"session": "REPLACE-WITH-SESSION-ID",
+	"clock": {
+		"morning": {
+			"at": ["08:30"],
+			"zone": "Europe/Berlin",
+			"prompt": "Morning check: do what \"Twice a day\" in your AGENTS.md says. Tell me only what I must know today."
+		},
+		"evening": {
+			"at": ["20:30"],
+			"zone": "Europe/Berlin",
+			"prompt": "Evening check: do what \"Twice a day\" in your AGENTS.md says. Tell me only what cannot wait until tomorrow."
+		}
+	}
+	// Optional, see "A mailbox" in the plugin's README:
+	// , "mailbox": { "url": "https://mailbox.example.com", "key": "!command that prints the key" }
+}
