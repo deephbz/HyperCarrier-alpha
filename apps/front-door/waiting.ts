@@ -1,6 +1,7 @@
 // Which asks of a board wait for its owner. The board is an HTML widget; its state holds
 //   "entry:<key>": { kind: "choose" | "do", by?, from?, stalls? }   an ask: its last day, its first day (YYYY-MM-DD),
 //                                                                   and what stands still without an answer
+//                                                                   (or "x:entry:<key>")
 //   "said:<key>":  { option?, at }                                  the owner's answer, and when
 // An ask without `by` and `stalls` presses nobody and never counts. One counts from its first day, else from a week
 // before its last, else at once, until an answer closes it. The board's page counts by the same rule.
@@ -37,10 +38,11 @@ export function isZone(zone: string): boolean {
 export function askDays(state: Readonly<Record<string, unknown>>, { open = [], later }: Answers): string[] {
 	const days: string[] = [];
 	for (const [key, value] of Object.entries(state)) {
-		if (!key.startsWith("entry:")) continue;
+		const ask = /^(?:x:)?entry:(.+)$/.exec(key)?.[1];
+		if (ask === undefined) continue;
 		const { kind, by, from, stalls }: Entry = record(value);
 		if ((kind !== "choose" && kind !== "do") || (!by && !stalls)) continue;
-		const { option, at }: Said = record(state[`said:${key.slice("entry:".length)}`]);
+		const { option, at }: Said = record(state[`said:${ask}`]);
 		const due = parsed(by);
 		if (later !== undefined && option === later.answer) {
 			// Back after its days, but never later than the day before its last.

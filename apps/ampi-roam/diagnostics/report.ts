@@ -6,20 +6,25 @@ import { conversationId, conversationKey, type ConversationKey } from "@earendil
 import {
 	CompactionTask, type Conversation, type ConversationId, type EntryId, type EntryRecord, type Harness, InboxDoc, LiveDoc, type TaskId, UsageDoc,
 } from "@earendil-works/pi-roam/v1/worker";
+import { StopsDoc } from "@earendil-works/pi-roam/v1/worker/sessions";
 import type { KnownSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { progress } from "../compact/display.ts";
 import type { committedReads } from "../compact/worker.ts";
 import type { Inspect } from "../continuity/authority.ts";
 import { fits, leftModel } from "../continuity/compile.ts";
+import { LIMIT, TOTAL } from "../retry/contract.ts";
+import { Retries, waits } from "../retry/worker.ts";
 import { finished, MAIN, swarmOf, waitsFor } from "../swarm/ledger.ts";
 import { CLOCK, Ledger, live, membersOf } from "../swarm/worker.ts";
 import {
-	type Agent, type Ask, type Compaction, type CompactionReport, LIMITS, type Report, type Row, type Summary, type TeamReport,
+	type Agent, type Ask, type Compaction, type CompactionReport, LIMITS, type Report, type RetryReport, type Row, type Summary, type TeamReport,
 } from "./contract.ts";
-import { judgeCompaction, judgeTeam, type Wait } from "./verdict.ts";
+import { judgeCompaction, judgeTeam, retryText, type Wait } from "./verdict.ts";
 
 export type Source = {
 	durable: Harness; settings: KnownSettings; inspect: Inspect; facts: ReturnType<typeof committedReads>; now: number;
+	/** Whether the owner lets a failed main agent go on by itself. */
+	retries: boolean;
 	/** The subagent that asks sees itself and its own swarm. Left out: a person or main, who see all. */
 	only?: { key: ConversationKey; name: string };
 };
@@ -158,7 +163,19 @@ async function compactions(source: Source, ask: Ask, ctx: Context): Promise<Comp
 	}) };
 }
 
-export async function team(source: Pick<Source, "durable" | "settings" | "only" | "now">, ctx: Context): Promise<TeamReport> {
+/** What the retry does about the failure that main rests on, if it does anything. */
+export async function retrying({ durable, settings, now, retries }: Pick<Source, "durable" | "settings" | "now" | "retries">, ctx: Context): Promise<RetryReport | undefined> {
+	const id = conversationId(settings.main);
+	const [live, stops, state] = await Promise.all([durable.snapshot(LiveDoc, id, ctx), durable.snapshot(StopsDoc, id, ctx), durable.snapshot(Retries, id, ctx)]);
+	if (!retries || !live || live.run || state?.failure === undefined || live.runFailure?.taskId !== state.failure || (stops?.count ?? 0) !== (state.stops ?? 0)) return undefined;
+	const { tries, all, task } = state;
+	// Only what a task will do is promised.
+	const nextAt = task !== undefined && (await waits(durable, task, ctx)) ? state.nextAt : undefined;
+	const fact = { tries, limit: Math.min(LIMIT, tries + TOTAL - all), ...(nextAt !== undefined && { nextAt }) };
+	return { ...fact, state: nextAt === undefined ? "gave up" : "waiting", text: retryText({ ...fact, all }, now) };
+}
+
+export async function team(source: Pick<Source, "durable" | "settings" | "only" | "now"> & { retrying?: boolean }, ctx: Context): Promise<TeamReport> {
 	const { durable, settings, only, now } = source;
 	const mine = only && swarmOf(only.name);
 	const ledger = await durable.snapshot(Ledger, ctx);
@@ -199,7 +216,7 @@ export async function team(source: Pick<Source, "durable" | "settings" | "only" 
 		const later = log === undefined ? [] : await near(log, { minEntryId: (id + 1) as unknown as EntryId, order: "ascending" }, ctx, 1);
 		return later.length > 0 ? [] : [{ from: waiting.name, to: answering.name, since: startedAt }];
 	}))).flat();
-	const judged = judgeTeam({ at: now, main: main.run, mainLastAt: main.lastAt, agents, rows, gone, waits, paused: ledger?.paused ?? false });
+	const judged = judgeTeam({ at: now, main: main.run, mainLastAt: main.lastAt, agents, rows, gone, waits, paused: ledger?.paused ?? false, retrying: source.retrying ?? false });
 	// Everyone counts in the judgement; only what is shown has a limit, and who sits idle is left out first.
 	if (agents.length > LIMITS.agents) agents.sort((a, b) => Number(a.run === "idle") - Number(b.run === "idle"));
 	// What needs attention first, then what is unfinished, then the newest.
@@ -215,8 +232,9 @@ export async function team(source: Pick<Source, "durable" | "settings" | "only" 
 }
 
 export async function diagnose(source: Source, ask: Ask, ctx: Context): Promise<Report> {
-	const [compaction, crew] = [await compactions(source, ask, ctx), await team(source, ctx)];
-	return { status: "ok", at: source.now, main: source.settings.main, ...(compaction && { compaction }), team: crew };
+	const retry = source.only ? undefined : await retrying(source, ctx);
+	const [compaction, crew] = [await compactions(source, ask, ctx), await team({ ...source, retrying: retry?.state === "waiting" }, ctx)];
+	return { status: "ok", at: source.now, main: source.settings.main, ...(retry && { retry }), ...(compaction && { compaction }), team: crew };
 }
 
 /** The summary that one compaction placed, without Pi Roam's frame around it. */

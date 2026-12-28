@@ -15,6 +15,7 @@ import { markOf } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useState } from "react";
 import { type Front, FrontDoor } from "./contract.ts";
 import { AllGardens } from "./garden.ts";
+import { AllGrounds } from "./grounds.ts";
 import { messages } from "./messages.ts";
 import { homePlugin } from "./plugin.ts";
 import { countOn, localDay } from "./waiting.ts";
@@ -59,17 +60,22 @@ export function useTop(front: Front | null | undefined): Top | undefined {
 	const top = front?.top;
 	const hold = useWorkspace(top ? (top.session as SessionId) : undefined, FACTS);
 	const today = useToday();
-	// Refused or not served without the Garden plugin: then there is no number.
+	// Refused or not served without their plugins: then there is no number.
 	const gardens = useHeld(AllGardens, top && !top.board ? {} : undefined, GARDENS);
+	const grounds = useHeld(AllGrounds, top && !top.board ? {} : undefined, GARDENS);
 	if (!top) return undefined;
 	const target: Target = { kind: "workspace", workspace: top.session as SessionId };
 	const garden = gardens.kind === "ready" ? gardens.held.data.all.find(({ session }) => session === top.session) : undefined;
+	// The Grounds it keeps holds every ask; its garden, only its own. An invented example asks nothing.
+	const kept = grounds.kind === "ready" ? grounds.held.data.all.find(({ chief, sample }) => chief === top.session && !sample) : undefined;
+	const pressing = kept?.asks.flatMap(({ starts }) => starts ?? []);
+	const own = pressing === undefined ? garden?.asks.length : countOn(pressing, today);
 	return {
 		title: top.title ?? t("top"),
 		href: links.href(target, { kind: "app", app: CodingApp }),
 		target,
 		state: stateOf(hold),
-		waiting: top.board ? (top.asks === null ? undefined : countOn(top.asks, today)) : garden?.asks.length,
+		waiting: top.board ? (top.asks === null ? undefined : countOn(top.asks, today)) : own,
 	};
 }
 

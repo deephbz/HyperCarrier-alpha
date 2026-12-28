@@ -3,13 +3,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Agent, type Compaction, LIMITS, type Row } from "../contract.ts";
-import { type CompactionFacts, judgeCompaction, judgeTeam, type TeamFacts } from "../verdict.ts";
+import { type CompactionFacts, judgeCompaction, judgeTeam, retryText, type TeamFacts } from "../verdict.ts";
 
 const NOW = 1_800_000_000_000, OLD = NOW - 10 * LIMITS.graceMs;
 const agent = (name: string, more: Partial<Agent> = {}): Agent => ({ name, conversation: name as never, swarm: "a/", run: "idle", ledger: true, lastAt: OLD, ...more });
 const row = (key: string, more: Partial<Row> = {}): Row => ({ swarm: "a/", key, version: 1, state: "open", owner: "a/one", goal: "g", note: "", waitsFor: [], updatedAt: OLD, updatedBy: "main", ...more });
 const team = (more: Partial<TeamFacts>) => judgeTeam({ at: NOW, main: "idle", mainLastAt: OLD, agents: [agent("a/one")], rows: [], gone: new Set(), waits: [], paused: false, ...more });
 const codes = (more: Partial<TeamFacts>) => team(more).problems.map(({ code }) => code);
+
+test("a main agent that goes on by itself is no team at rest, and the words say when", () => {
+	assert.deepEqual(codes({ rows: [row("x")], retrying: true }).filter((code) => code === "at-rest"), []);
+	assert.deepEqual(codes({ rows: [row("x")] }).filter((code) => code === "at-rest"), ["at-rest"]);
+	const text = (tries: number, wait?: number) => retryText({ tries, limit: 18, all: tries, nextAt: wait === undefined ? undefined : NOW + wait }, NOW);
+	assert.equal(text(2, 12 * 60_000), "The last request to the model provider failed. The main agent goes on by itself in about 12 min (attempt 3 of 18).");
+	assert.match(text(0, -5), /by itself in a minute \(attempt 1 of 18\)/);
+	assert.equal(text(18), "The last request to the model provider failed. The main agent does not go on by itself any more, after 18 attempts. Write to it to go on.");
+});
 
 test("each way to stop is named with what to do", () => {
 	const busy = { main: "working" } as const;

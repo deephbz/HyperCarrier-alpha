@@ -5,6 +5,7 @@ import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { serveSelections } from "@earendil-works/pi-roam/v1/server";
 import { installBudgetServer } from "./continuity/server.ts";
 import { BoardReports, BoardSessions } from "./board/directory.ts";
+import { installRetryServer } from "./retry/server.ts";
 import { installMetricsServer } from "./metrics/server.ts";
 
 export default defineFacet((host, self) => {
@@ -13,4 +14,5 @@ export default defineFacet((host, self) => {
 	serveSelections(host, [BoardSessions, BoardReports]);
 	installReachServer(host, self);
 	installMetricsServer(host, self);
+	installRetryServer(host);
 });

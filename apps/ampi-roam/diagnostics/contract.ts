@@ -73,7 +73,14 @@ export const TeamReport = obj({
 });
 export type TeamReport = Static<typeof TeamReport>;
 
-export const Report = obj({ status: lit("ok"), at, main: ConversationKey, compaction: opt(CompactionReport), team: opt(TeamReport) });
+/** Present while the main agent rests on a failure that passes by itself (../retry). */
+export const RetryReport = obj({
+	state: described(oneOf("waiting", "gave up"), "waiting: the main agent goes on by itself; gave up: somebody has to write to it"), text: str(),
+	tries: described(int({ min: 0 }), "Attempts made since it last made progress"), limit: int({ min: 1 }), nextAt: opt(at),
+});
+export type RetryReport = Static<typeof RetryReport>;
+
+export const Report = obj({ status: lit("ok"), at, main: ConversationKey, retry: opt(RetryReport), compaction: opt(CompactionReport), team: opt(TeamReport) });
 export type Report = Static<typeof Report>;
 export const Ask = obj({ conversation: opt(ConversationKey), before: opt(int({ min: 1 })) });
 export type Ask = Static<typeof Ask>;

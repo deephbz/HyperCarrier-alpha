@@ -24,7 +24,9 @@ what Pi Roam and the task ledger already store ─→ report.ts ─→ verdict.t
   needs an agent to read it out.
 - **The answer comes first.** One verdict, then what is wrong now with the
   next step, then figures. Everything else opens on request.
-- **Reading changes nothing.** It stores nothing and starts no model call. A
+- **Reading changes nothing.** The pane's only controls are Stop and the owner's
+  switch of the automatic retry ([../retry](../retry/README.md)), which has no
+  page of its own. Reading stores nothing and starts no model call. A
   worker that was asleep does wake, and resumes work that was due.
 - **It works for the past.** The report comes from what is already stored, so
   it covers sessions from before this part existed, and a restart changes
@@ -35,7 +37,7 @@ what Pi Roam and the task ledger already store ─→ report.ts ─→ verdict.t
   a swarm that works, or belongs to a working agent raises nothing. Neither
   does a message to a working agent, which reads it when its step ends. A failure
   that a later compaction repaired is history, not a problem. Neither is a
-  person's Stop.
+  person's Stop. A main agent that goes on by itself soon is not at rest.
 - **No silent stop.** Unfinished work that nobody works on is always a problem.
   So is a failed agent, with or without work, and a message to an agent that is
   not working. Agents that wait for each other look busy, so they are found by

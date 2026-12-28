@@ -1,80 +1,67 @@
-# Ten minutes to your chief of staff
+# Five minutes to your chief of staff
 
-At the end you have one session that keeps the overview, a garden, a first keeper and a clock that wakes your chief of
-staff twice a day. You need HyperCarrier ([install](../../README.md#install): three commands) and Pi Roam signed in to a model:
+At the end you see everything you have going on one map, one session that keeps it, and a clock that wakes that session
+twice a day. You need HyperCarrier ([install](../../README.md#install): three commands) and Pi Roam signed in to a model:
 its first page asks for that.
 
-## 1. Copy the role (1 minute)
+## 1. Say what you have going (2 minutes)
 
-```sh
-mkdir ~/chief-of-staff
-curl -fsSL https://github.com/deephbz/HyperCarrier-alpha/archive/refs/tags/v0.3.0-alpha.1.tar.gz |
-  tar xz -C ~/chief-of-staff --strip-components=4 HyperCarrier-alpha-0.3.0-alpha.1/apps/chief-of-staff/template
-```
+Open **Grounds** in the app switcher. Write everything that is on your mind, in one message and in any order, and press
+**Send it**. That makes a session named "Chief of Staff" and hands it your words. It proposes a few Fields and puts what
+you said in them. **Show me an example first** fills the page with an invented one, which goes with one press.
 
-`~/chief-of-staff` is yours now: edit it, and an update won't touch it. Open `owner.md` there and fill in the four lines from "Call me" on. The rest can wait: your chief of staff
-can ask you.
+Is a Field wrong, or something missing? Note it on the page, or say it in the box below. An almost empty map is right for
+the first day.
 
-## 2. Make the session (2 minutes)
+## 2. Give it its role (2 minutes)
 
-In Pi Roam open **Coding**. Above the message box press **Work without a project**, then **New project…**. Click its name, "Project", and call it
-"Chief of Staff"; at Folder press **Choose**, **Browse…** and `~/chief-of-staff`; then **Make**. Choose your best model below the message
-box, and send:
+Open the session from **Coding** and send it this:
 
-> Name this session "Chief of Staff". Read owner.md and sources.md, and ask me what you need to fill the gaps, at most
-> three questions. Then start your garden: who keeps what, and what waits for me.
+> Fetch your role: run `mkdir -p ~/chief-of-staff && curl -fsSL https://github.com/deephbz/HyperCarrier-alpha/archive/refs/tags/v0.3.0-alpha.2.tar.gz | tar xz -k -C ~/chief-of-staff --strip-components=4 HyperCarrier-alpha-0.3.0-alpha.2/apps/chief-of-staff/template`.
+> Then make ~/chief-of-staff the folder of this session, read AGENTS.md, owner.md and sources.md there, and ask me what
+> you need to fill the gaps in owner.md, at most three questions.
 
-It knows its role without being told: Pi Roam reads `AGENTS.md` from the folder a session works in. If it answers like an
-ordinary agent, check that the session works in `~/chief-of-staff`.
+`~/chief-of-staff` is yours from then on: edit it, and an update won't touch it. Pi Roam reads `AGENTS.md` from the folder
+a session works in. If it answers like an ordinary agent, check that folder.
 
-## 3. Look at the garden (1 minute)
+## 3. Set the clock and put it on top (1 minute)
 
-The garden opens beside the conversation. Tap **Note** on any part to say what is wrong, or answer a question right there. Then press
-**Send together**: the session gets all of it as one message. An almost empty garden is right for the first day.
+> Set your clock. Copy hc.cos.example.jsonc from your folder to hc.cos.json in this Pi's config folder (`pi-roam paths` names it; make it if it is missing), with your own session id
+> and my time zone from owner.md. Then add a wake-up named "test", once, two minutes from now, and tell me when it rang.
+> Also write hc.home.json there, so that you are on top of my HC Home:
+> {"top": {"session": "<your id>"}, "apps": ["hc.grounds.app", "pi.coding.app", "hc.garden.app", "hc.ampi.app", "hc.studies.app"]}
 
-## 4. Add the first keeper (3 minutes)
+`pi-roam config` shows the wake-ups and when each last rang. In Settings → Preferences → This Pi → Start app, choose
+**HC Home**. The session is now the first thing you see, and ⌘J opens it from anywhere on a Mac.
 
-A keeper is a session that looks after one topic. Pick a real one with a folder of its own. In **Coding** press **New**, make a project of that folder as in step 2, and send the
-keeper its first message yourself. From then on the two can write to each other.
+## Later: the first Keeper
 
-> Name this session after our topic: (name). You are its keeper. Your rules are in ~/chief-of-staff/keeper.md: read them first. The goal: (one sentence). Done means:
-> (one sentence). Then start your garden.
+A Keeper is a session that looks after one Field. Add one when a Field keeps coming back, not before. In **Coding** press
+**New**, make a project of the folder it works in, and send:
+
+> Name this session after our topic: (name). You are its Keeper. Your rules are in ~/chief-of-staff/keeper.md: read them first. The goal: (one sentence). Done means:
+> (one sentence).
 
 Then tell your chief of staff:
 
-> The session "(its name)" is the keeper of (the topic). Read its garden, put it in yours, and tell me if its goal is unclear.
+> The session "(its name)" keeps the Field (name). Give it its lane in Grounds, and tell me if its goal is unclear.
 
-Later say "which keeper should take this?", and it proposes a session. It cannot make one by itself: Pi Roam gives an agent rights in its
-own session only. It may ask you for more; whether it gets them is up to you.
-
-## 5. Set the clock (1 minute)
-
-Ask your chief of staff, and it wakes itself from then on:
-
-> Set your clock. Copy the example hc.cos.example.jsonc in your folder to hc.cos.json in this Pi's config folder (`pi-roam paths` names it; make it if it is missing), with your own session id
-> and my time zone from owner.md. Then add a wake-up named "test", once, two minutes from now, and tell me when it rang.
-
-`pi-roam config` shows the wake-ups and when each last rang. By hand it is the same file.
-
-## 6. Put it on top (1 minute)
-
-> Write hc.home.json in the same config folder, so that this session is on top of my HC Home:
-> {"top": {"session": "<your id>"}, "apps": ["pi.coding.app", "hc.garden.app", "hc.ampi.app", "hc.studies.app"]}
-
-In Settings → Preferences → This Pi → Start app, choose **HC Home**. The session is now the first thing you see, and ⌘J opens
-it from anywhere on a Mac.
+From then on the Keeper puts what needs you on the map itself, and your answers there go straight to it. Your chief of
+staff cannot make a session by itself: Pi Roam gives an agent rights in its own session only. It may ask you for more;
+whether it gets them is up to you.
 
 ## Tomorrow
 
 - Your morning check arrives by itself. If it told you nothing useful, say so: it can change its own prompt.
-- Gardens, in the app switcher, shows all gardens on one page.
-- Add a keeper when a topic keeps coming back, not before. Three good ones beat ten idle ones.
+- Three good Keepers beat ten idle ones.
 
 ## If something doesn't work
 
 | You see | Do |
 | --- | --- |
+| Your words stay "not sent" in Grounds | The session has no model, or is archived. Then press Send again |
 | The clock never rings | `pi-roam config`: is `hc.cos.json` read, is the session id right? A sleeping machine rings when it wakes |
 | "Not taken by the session" | The session is archived, or has no model |
-| The chief does the work itself | Say "which keeper should take this?". It should hand out what takes longer than a minute |
+| A Keeper says that it keeps nothing in Grounds | Your chief of staff has not given it a lane yet |
+| The chief does the work itself | Say "which Keeper should take this?". It should hand out what takes longer than a minute |
 | You want it gone | [Undo](README.md#undo) |

@@ -8,6 +8,7 @@ import { deadlineExtension } from "./deadline/worker.ts";
 import { installDiagnostics } from "./diagnostics/worker.ts";
 import { installFindWorker } from "./evidence/find-worker.ts";
 import { installMetricsWorker } from "./metrics/worker.ts";
+import { installRetryWorker } from "./retry/worker.ts";
 import { installSwarmWorker } from "./swarm/worker.ts";
 import { installTiming } from "./timing/worker.ts";
 import { defineFacet } from '@earendil-works/pi-roam/v1';
@@ -23,6 +24,7 @@ export default defineFacet((host, self) => {
   installMetricsWorker(host, self);
   installSwarmWorker(host);
   installTiming(host);
+  installRetryWorker(host);
   const continuity = installContinuity(host, self);
   installDiagnostics(host, { facts, inspect: continuity.inspect });
   self.contribute(HarnessPlugins, [extension, reachExtension, continuity.extension, deadlineExtension()]);

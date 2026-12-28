@@ -1,7 +1,7 @@
 // The report on a session's worker: served to people who may read the session, and to agents as one tool. Both call
 // the same function, so they always agree.
 import {
-	agentTool, constant, type Context, contribute, deny, type FacetHost, type PiRoamPrincipal, reportError, type RegistryValue, until,
+	agentTool, constant, type Context, contribute, deny, type FacetHost, type PiRoamPrincipal, reportError, type RegistryValue, until, type Watchable,
 } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { admitBySessionAccess, chord, defineExtension, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
@@ -10,6 +10,7 @@ import type { committedReads } from "../compact/worker.ts";
 import type { Inspect } from "../continuity/authority.ts";
 import { ampiPlugin } from "../plugin.ts";
 import { ReachAgent } from "../reach/contract.ts";
+import { RetrySwitch } from "../retry/contract.ts";
 import { speaker } from "../swarm/worker.ts";
 import { Diagnostics, type Refused, ToolInput, ToolResult } from "./contract.ts";
 import { diagnose, type Source, summaryOf } from "./report.ts";
@@ -19,15 +20,16 @@ type Parts = { facts: ReturnType<typeof committedReads>; inspect: Inspect };
 const NOTICE_MS = 2000;
 
 export function installDiagnostics(host: FacetHost<PiRoamPrincipal>, parts: Parts): void {
-	const source = async (harness: RegistryValue<OpenHarness | undefined>, settings: RegistryValue<SessionSettings | undefined | null>, ctx: Context): Promise<Source> => {
+	const source = async (harness: RegistryValue<OpenHarness | undefined>, settings: RegistryValue<SessionSettings | undefined | null>, on: Watchable<boolean>, ctx: Context): Promise<Source> => {
 		const known = await until(settings, (value) => value !== undefined && value !== null, ctx);
 		if (!known?.known) throw new Error("This session has ended.");
-		return { durable: (await until(harness, (value) => value !== undefined, ctx))!.durable, settings: known, now: Date.now(), ...parts };
+		return { durable: (await until(harness, (value) => value !== undefined, ctx))!.durable, settings: known, now: Date.now(), retries: await until(on, (value) => value !== undefined, ctx), ...parts };
 	};
 	const admit = admitBySessionAccess(Diagnostics);
 	host.serve(Diagnostics, (_params, _principal, _admitted, self) => {
 		const harness = self.registry(SessionHarness);
 		const settings = self.registry(SessionSettings);
+		const { on } = self.get(RetrySwitch, {});
 		const revision = self.writable(0);
 		self.onLive(async (ctx) => {
 			let detach: (() => void) | undefined;
@@ -52,10 +54,11 @@ export function installDiagnostics(host: FacetHost<PiRoamPrincipal>, parts: Part
 			watch.start(async () => attach());
 			attach();
 		});
+		self.on(on, () => revision.set(revision.value + 1));
 		return {
 			revision: () => self.derive([revision], ([value]) => value),
-			report: async (ask, ctx) => diagnose(await source(harness, settings, ctx), ask, ctx),
-			summary: async (which, ctx) => summaryOf(await source(harness, settings, ctx), which, ctx),
+			report: async (ask, ctx) => diagnose(await source(harness, settings, on, ctx), ask, ctx),
+			summary: async (which, ctx) => summaryOf(await source(harness, settings, on, ctx), which, ctx),
 		};
 	}, {
 		admit: (params, principal, self) => principal.kind === "person" && params.session === self.registry(WorkerRuntime).value.session
@@ -65,6 +68,7 @@ export function installDiagnostics(host: FacetHost<PiRoamPrincipal>, parts: Part
 	contribute(host, ampiPlugin.id("diagnostics-agent"), (self) => {
 		const harness = self.registry(SessionHarness);
 		const settings = self.registry(SessionSettings);
+		const { on } = self.get(RetrySwitch, {});
 		const session = self.registry(WorkerRuntime).value.session;
 		const refuse = (code: string, reason: string): Refused => ({ status: "refused", code, reason });
 		self.contribute(HarnessPlugins, [defineExtension({
@@ -79,7 +83,7 @@ export function installDiagnostics(host: FacetHost<PiRoamPrincipal>, parts: Part
 						return answered(await chord(async (ctx) =>
 							(await ctx.get(ReachAgent, {})).diagnose({ input, caller: conversationKey(api.conversationId) }, ctx), context));
 					try {
-						const all = await source(harness, settings, context);
+						const all = await source(harness, settings, on, context);
 						const { key } = await speaker(harness, api.conversationId, all.settings, context);
 						const own = all.settings.conversations.get(key);
 						if (key !== all.settings.main && (!own?.name || own.archived))

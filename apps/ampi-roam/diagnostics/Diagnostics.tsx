@@ -3,13 +3,15 @@
 import { Tabs } from "@earendil-works/elanor-react";
 import { checkValue, epochOf } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { plugin, type RouteShape, useAction, useHeld } from "@earendil-works/pi-roam/v1/web";
+import { plugin, type RouteShape, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type SidePartProps, useOpenConversation, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
+import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { type ReactNode, useEffect, useState } from "react";
 import { ampiPlugin } from "../plugin.ts";
+import { LIMIT, RetryControl, RetrySwitch } from "../retry/contract.ts";
 import side from "../side/side.module.css";
-import { type Agent, type Compaction, type CompactionReport, Diagnostics, type Problem, type Report, type Row, type Summary, type TeamReport, type Verdict } from "./contract.ts";
+import { type Agent, type Compaction, type CompactionReport, Diagnostics, type Problem, type Report, type RetryReport, type Row, type Summary, type TeamReport, type Verdict } from "./contract.ts";
 import css from "./diagnostics.module.css";
 import { because, lasted, size } from "./verdict.ts";
 
@@ -69,6 +71,7 @@ export function DiagnosticsSide({ session, conversation: bound, route }: SidePar
 	const pick = (key: ConversationKey) => route.go({ tab: "compaction", conversation: key });
 	return (
 		<section className={`${side.side} ${css.pane}`} data-ampi-side="diagnostics" aria-label="Diagnostics">
+			{report?.retry && <Retry retry={report.retry} session={session} main={report.main} />}
 			<Tabs.Root value={tab} onValueChange={(next) => route.go({ ...route.value, tab: next as Spot["tab"] })}>
 				<Tabs.List aria-label="Diagnostics">
 					{Object.entries(TABS).map(([key, title]) => {
@@ -86,7 +89,41 @@ export function DiagnosticsSide({ session, conversation: bound, route }: SidePar
 				: tab === "team" ? (report.team ? <Team team={report.team} at={report.at} pick={pick} /> : <p role="status">The team could not be read.</p>)
 				: report.compaction ? <CompactionTab key={of} report={report.compaction} main={report.main} agents={report.team?.agents ?? []} pick={pick} read={calls} />
 				: <p role="status">This conversation could not be read.</p>}
+			<RetryToggle />
 		</section>
+	);
+}
+
+/** The main agent failed and goes on by itself, or gave up. Stop is Pi Roam's own, which it offers only while an agent works. */
+function Retry({ retry, session, main }: { retry: RetryReport; session: SidePartProps<Spot>["session"]; main: ConversationKey }) {
+	const hold = useHeld(AgentConversation, { session, conversation: main }, []);
+	const held = hold.kind === "ready" ? hold.held : undefined;
+	const action = useAction(held);
+	const stop = held?.can.stop;
+	return (
+		<div className={css.verdict} data-state={retry.state === "waiting" ? "unknown" : "attention"} data-diagnostics-retry={retry.state} role="status">
+			<p>{retry.text}</p>
+			{retry.state === "waiting" && stop && (
+				<button type="button" className={css.link} disabled={action.pending} onClick={() => action.run((ctx) => stop.abort(ctx))}>Stop trying</button>
+			)}
+		</div>
+	);
+}
+/** For every session of this Pi, so only its owner sees it. */
+function RetryToggle() {
+	const me = useMe();
+	const owner = me?.kind === "person" && me.owner;
+	const state = useHeld(RetrySwitch, owner ? {} : undefined, ["on"]);
+	const control = useHeld(RetryControl, owner ? {} : undefined, []);
+	const held = control.kind === "ready" ? control.held : undefined;
+	const action = useAction(held);
+	const on = state.kind === "ready" ? state.held.data.on : undefined;
+	if (!held || on === undefined) return null;
+	return (
+		<label className={css.toggle}>
+			<input type="checkbox" checked={on} disabled={action.pending} onChange={({ currentTarget: { checked } }) => action.run((ctx) => held.plain.turn({ on: checked }, ctx))} />
+			<span>In every session, the main agent goes on by itself when a request to the model provider timed out, lost its connection or met an error on their side: after 2, 5 and 15 minutes, then every 15, at most {LIMIT} times.</span>
+		</label>
 	);
 }
 

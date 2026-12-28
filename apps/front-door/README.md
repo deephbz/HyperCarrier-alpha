@@ -54,14 +54,15 @@ are not changed.
 
 ## What counts as waiting
 
-The questions in the session's [garden](../garden/README.md) that you have not answered. Without a garden there is no
+What waits in the [Grounds](../grounds/README.md) the session keeps: each ask from the day it comes to the front. Without
+one, the questions in the session's [garden](../garden/README.md) that you have not answered. Without either there is no
 number.
 
 **A board instead.** With `board`, the count comes from the shared state of an HTML widget, which holds:
 
 | Key | Value |
 | --- | --- |
-| `entry:<key>` | `{ kind, by?, from?, stalls? }`: an ask is `choose` or `do`; `by` its last day, `from` its first, `stalls` what stands still without an answer |
+| `entry:<key>` or `x:entry:<key>` | `{ kind, by?, from?, stalls? }`: an ask is `choose` or `do`; `by` its last day, `from` its first, `stalls` what stands still without an answer |
 | `said:<key>` | `{ option?, at }`: your answer, and when |
 
 An ask with neither `by` nor `stalls` presses nobody and never counts. Another counts from its first day, else from a
@@ -72,7 +73,7 @@ day before its last.
 
 | Property | Why | Check |
 | --- | --- | --- |
-| The count is right or absent | A false 0 hides work, an old number sends you for nothing | `test/waiting.test.ts`; no number while the garden or the board can't be read, and the garden's own questions in `test/front-door.test.ts` |
+| The count is right or absent | A false 0 hides work, an old number sends you for nothing | `test/waiting.test.ts`; no number while the garden or the board can't be read, and the questions of a real Grounds and a real garden in `test/front-door.test.ts` |
 | The session is one press away on every page | It is the point of the plugin | `test/front-door.test.ts`: rail open, scrolled, collapsed, phone drawer; the key on four pages, ⌘K |
 | No dead button | A press that does nothing costs trust | the same file: a session that can't be opened has no link, row or key, and HC Home says so |
 | Everything returns when it is off | It is one person's taste | it changes nothing of Pi's or of another plugin's; the test runs it without settings |

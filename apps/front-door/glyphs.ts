@@ -26,6 +26,7 @@ export const TOP_GLYPH = glyph(
 export const GLYPHS: Readonly<Record<string, PixelGlyph>> = {
 	"pi.coding.app": glyph("..c..yb..", ".c...y.b.", "c...y...b", ".c.y...b.", "..cy..b.."),
 	// Work on a time line.
+	"hc.grounds.app": glyph("cc.yy.bb.", "cc.yy.bb.", ".........", ".ss.cc.yy", ".ss.cc.yy"),
 	"hc.garden.app": glyph("ss.....bb", ".sss.bbb.", "...syb...", "....y....", "..ccccc.."),
 	"hc.ampi.app": glyph("ccccc....", ".........", "..yyyyy..", ".........", ".....bbbb"),
 	// A column chart.

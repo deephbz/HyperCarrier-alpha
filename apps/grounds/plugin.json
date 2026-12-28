@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hc.grounds",
+	"version": "0.1.0",
+	"title": "Grounds",
+	"description": "Everything you have going on one map that stays put: agents keep the facts, you decide.",
+	"requires": ["pi.coding", "pi.sessions", "pi.transcript", "pi.harness"]
+}

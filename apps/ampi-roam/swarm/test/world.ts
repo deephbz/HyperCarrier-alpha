@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
 import { conversationKey, inputAuthor, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type Api, type AssistantMessage, type ConversationId, createAssistantMessageEventStream, createModels, createProvider,
-	createRegistry, Harness, InboxDoc, LiveDoc, MemoryStorage, type Model, ROOT_CONVERSATION_ID, type SimpleStreamOptions,
+	createRegistry, type Extension, Harness, InboxDoc, LiveDoc, MemoryStorage, type Model, ROOT_CONVERSATION_ID, type SimpleStreamOptions,
 	type TranscriptContext,
 } from "@earendil-works/pi-roam/v1/worker";
 import type { Rows } from "../ledger.ts";
@@ -13,8 +13,13 @@ import { Ledger, swarmExtension } from "../worker.ts";
 import { CLOCK, live, WAKE } from "./session.ts";
 
 export type Reply = { tool: string; input: object } | { fail: true } | "ok";
-export type Script = (agent: string, last: string, world: World) => Reply | Promise<Reply>;
+/** `said`: everything the request shows the agent. */
+export type Script = (agent: string, last: string, world: World, said: readonly string[]) => Reply | Promise<Reply>;
+/** Another part beside the ledger, given the same registries. `opened` runs once a process is up. */
+export type Part = (...registries: Parameters<typeof swarmExtension>) => { extension: Extension; opened?: () => Promise<void> };
 type Log = Parameters<MemoryStorage["commit"]>[0][number][];
+
+const toolName = (tool: string) => (tool.includes("_") ? tool : `hc__ampi__swarm__${tool}`);
 
 /** What outlives a process: the store, the time, and who the agents are. */
 export class Machine {
@@ -26,12 +31,15 @@ export class Machine {
 	readonly model: Script;
 	/** What the provider says of a request that fails. */
 	error = "invalid request";
+	part?: Part;
 	constructor(model: Script, latency = () => 1_000) { this.model = model; this.latency = latency; }
 	/** This machine as it was after `commits` of its commits. */
 	at(commits: number): Machine {
 		const past = new Machine(this.model, this.latency);
 		past.now = this.now;
 		past.log = this.log.slice(0, commits);
+		past.error = this.error;
+		if (this.part) past.part = this.part;
 		for (const [id, name] of this.agents) past.agents.set(id, name);
 		return past;
 	}
@@ -71,9 +79,11 @@ export class World {
 		const [source, session] = [registryOf(settings), registryOf(() => ({ durable: world.harness }))] as unknown as Parameters<typeof swarmExtension>;
 		const extension = swarmExtension(source, session);
 		// Without code mode the model calls the tools itself.
-		const tools = extension.tools!.map((tool) => ({ ...tool, scope: undefined }));
+		const part = machine.part?.(source, session);
+		const tools = [...extension.tools!, ...(part?.extension.tools ?? [])].map((tool) => ({ ...tool, scope: undefined }));
 		const registry = createRegistry();
 		registry.install({ ...extension, tools } as Parameters<typeof registry.install>[0]);
+		if (part) registry.install({ ...part.extension, tools: [] });
 		const model = {
 			id: "scripted", name: "Scripted", api: "openai-completions", provider: "held", baseUrl: "http://unused.invalid", reasoning: false,
 			input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1_000_000, maxTokens: 8000,
@@ -105,6 +115,7 @@ export class World {
 			}
 		}
 		world.harness.resume();
+		await part?.opened?.();
 		// An agent is told apart by the first message of its conversation, as its spawn task would be.
 		if (log.length === 0) for (const name of machine.agents.values()) await world.say(name, "Hello");
 		if (log.length === 0) await world.pass(10_000);
@@ -118,12 +129,12 @@ export class World {
 		const agent = /agent:([\w/]+)/.exec(said[0]!)![1]!;
 		this.#requests++;
 		const finish = async () => {
-			const reply = said.at(-1)!.endsWith("Hello") ? "ok" : options?.signal?.aborted ? { fail: true as const } : await this.machine.model(agent, said.at(-1)!, this);
+			const reply = said.at(-1)!.endsWith("Hello") ? "ok" : options?.signal?.aborted ? { fail: true as const } : await this.machine.model(agent, said.at(-1)!, this, said);
 			const failed = typeof reply === "object" && "fail" in reply;
 			const message = {
 				role: "assistant", api: model.api, provider: model.provider, model: model.id, timestamp: this.machine.now,
 				content: reply === "ok" ? [{ type: "text", text: "ok" }] : failed ? []
-					: [{ type: "toolCall", id: `call${this.#requests}`, name: `hc__ampi__swarm__${(reply as { tool: string }).tool}`, arguments: (reply as { input: object }).input }],
+					: [{ type: "toolCall", id: `call${this.#requests}`, name: toolName((reply as { tool: string }).tool), arguments: (reply as { input: object }).input }],
 				usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 				stopReason: options?.signal?.aborted ? "aborted" : failed ? "error" : reply === "ok" ? "stop" : "toolUse",
 				...(failed ? { errorMessage: this.machine.error } : {}),

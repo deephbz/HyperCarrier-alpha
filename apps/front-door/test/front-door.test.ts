@@ -41,6 +41,7 @@ import { writeApps } from "./apps.ts";
 
 const HOME = resolve(import.meta.dirname, "..");
 const GARDEN = resolve(HOME, "../garden");
+const GROUNDS = resolve(HOME, "../grounds");
 const WAVE = ["...y...", ".c.y.b.", "cc.y.bb", ".c.y.b.", "...y..."];
 const APPS = ["pi.coding.app", "hc.ampi.app", "hc.studies.app", { app: "test.voice.desk", glyph: WAVE }];
 const ROW = "[data-front-door-row]";
@@ -48,7 +49,7 @@ const CARD = "a[data-front-door-top]";
 const NARROW: Viewport = { width: 1000, height: 700, phone: false };
 
 const folder = await mkdtemp(join(tmpdir(), "hc-home-"));
-const plugins = [HOME, GARDEN, TEST_MODEL_PROVIDER, ...(await writeApps(folder))];
+const plugins = [HOME, GARDEN, GROUNDS, TEST_MODEL_PROVIDER, ...(await writeApps(folder))];
 after(() => rm(folder, { recursive: true, force: true }));
 
 type World = {
@@ -368,6 +369,25 @@ describe("the front door", { skip: BROWSER_SKIP }, () => {
 			assert.equal(await browser.evaluate(`document.querySelector("[data-front-door-line]")?.textContent ?? ""`), "");
 			await world.work();
 			await line("2 waiting for you");
+			clean(page);
+		} finally {
+			await page.close(context);
+		}
+	});
+
+	it("counts what waits in the Grounds the session keeps, from its day on", async () => {
+		const entry = (id: string, parts: object) => ({ id, kind: "do", title: id, item: "trip", how: "Call them.", late: "No seat.", time: "5 minutes", ...parts });
+		const code = `const G = "hc__grounds__grounds__"; await tools[G + "make"]({});
+await tools[G + "change"]({ why: "A trip", areas: [{ id: "away", name: "Away", row: 0, col: 0 }], items: [{ id: "trip", area: "away", title: "Trip", source: "a talk" }], lanes: [{ id: "away", name: "Away", area: "away" }] });
+await tools[G + "publish"]({ lane: "away", doing: "Booking", entries: ${JSON.stringify([entry("now", { by: "2020-01-01" }), entry("held", { stalls: "The seats" }), entry("far", { by: "2099-01-01" }), entry("calm", {})])} });`;
+		const page = await open(DESKTOP, "light", [callAnswer("codemode", { code }), "Planted."]);
+		const { browser, world } = page;
+		try {
+			await world.settings({ session: world.session, board: undefined, title: "Chief of Staff" });
+			await page.open("/?app=hc.home.app");
+			await browser.wait(`document.querySelector("${CARD}[href]") !== null`);
+			await world.work();
+			await browser.wait(`document.querySelector("[data-front-door-line]")?.textContent === "2 waiting for you"`);
 			clean(page);
 		} finally {
 			await page.close(context);

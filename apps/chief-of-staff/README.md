@@ -1,22 +1,38 @@
 # Chief of Staff
 
 You direct many agent sessions through one of them. That one, the chief of staff, reads what stands, answers you, hands
-out work and checks results; a keeper per topic does the work and keeps a garden, one page that says what is true now.
-This folder makes such a session on your own Pi: a role to copy, and the plugin `hc.cos`, which wakes it on time.
+out work and checks results; a Keeper per Field does the work. What you see is [Grounds](../grounds/README.md): everything
+you have going on one map, with what waits for you. This folder holds the role to copy, and the plugin `hc.cos`, which
+wakes the session on time.
 
-**New here? [START.md](START.md) takes ten minutes.**
+**New here? [START.md](START.md) takes five minutes.**
 
 | Part | What it is |
 | --- | --- |
 | [`template/AGENTS.md`](template/AGENTS.md) | The role. Pi Roam puts it in the prompt of each session that works in that folder |
-| [`template/keeper.md`](template/keeper.md) | The rules of a keeper, the session that looks after one topic |
+| [`template/keeper.md`](template/keeper.md) | The rules of a Keeper, the session that looks after one Field |
 | [`template/owner.md`](template/owner.md) | Yours to fill in: language, time zone, what is allowed |
-| [`template/sources.md`](template/sources.md) | Where the two daily checks look, and how far each was read |
+| [`template/sources.md`](template/sources.md) | Where the two daily checks look, and how to read each |
 | [`template/hc.cos.example.jsonc`](template/hc.cos.example.jsonc) | A clock with a morning and an evening check |
 | the plugin `hc.cos` | The clock, and optionally a mailbox for messages from outside |
 
-It goes with [HC Home](../front-door/README.md), which puts the session on top of your Home, and with Garden, which gives
-each session its garden, and Gardens, all of them on one page. The clock needs neither of them.
+It goes with Grounds, whose first page makes the session; with [HC Home](../front-door/README.md), which puts it on top of
+your Home; and with [Garden](../garden/README.md), one page about one matter. The clock needs none of them.
+
+## If you began before Grounds
+
+What stands in files and gardens has one home now. Your copy of the role is yours, so an update does not change it: take
+`AGENTS.md`, `keeper.md` and `sources.md` anew, and keep your `owner.md`.
+
+| Before | Now |
+| --- | --- |
+| The chief's garden: who keeps what, what waits for you | Grounds. That garden goes |
+| An Ask in a Keeper's garden | An ask of its lane in Grounds. A garden may still say what a choice rests on |
+| "Read to" and what was missed, in `sources.md` | `sources` in Grounds. The file keeps where to look and how |
+| A Keeper's garden about its whole topic | A garden about one plant, linked from it, where one helps |
+
+Start Grounds, say who keeps it (your session), and tell it: "Move what my gardens and sources.md say into Grounds, then
+show me."
 
 ## Settings
 
@@ -68,7 +84,7 @@ not a host. A host answers three things, each with `Authorization: Bearer <key>`
 ## Undo
 
 `pi-roam plugin off hc.cos` stops the clock and the mailbox; the [root README](../../README.md) says how to take everything out. The
-session, its folder and the gardens stay. To make a session an ordinary one again, archive it, or rename `AGENTS.md` in
+session, its folder, Grounds and the gardens stay. To make a session an ordinary one again, archive it, or rename `AGENTS.md` in
 its folder.
 
 ## Work on it

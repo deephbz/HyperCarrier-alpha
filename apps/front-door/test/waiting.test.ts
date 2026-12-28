@@ -30,6 +30,11 @@ describe("what waits", () => {
 	] as const)
 		it(what, () => assert.equal(now(entry, said), count));
 
+	it("an ask may stand under x:entry:, answered under said: all the same", () => {
+		const state = { "x:entry:a/x": { kind: "do", stalls: "x" }, "x:entry:a/y": { kind: "do", stalls: "x" }, "said:a/y": { option: "Yes" }, "y:entry:a/z": { kind: "do", stalls: "x" } };
+		assert.equal(countOn(askDays(state, ANSWERS), "2026-12-27"), 1);
+	});
+
 	it("a zone is one the calendar knows", () => {
 		assert.deepEqual(["Asia/Tokyo", "Tokyo"].map(isZone), [true, false]);
 	});

@@ -1,0 +1,6 @@
+{
+	"name": "ampi-test-provider",
+	"version": "0.0.0",
+	"title": "Local test provider",
+	"description": "Test fixture only: one model whose requests go over HTTP to the test's own server on this machine."
+}

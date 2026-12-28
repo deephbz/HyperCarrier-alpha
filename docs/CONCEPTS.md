@@ -17,7 +17,7 @@ Some names in tools and settings are older than this list. The last column names
 | **Main agent** | The agent you talk to in a session | A keeper: that says what the session is for | |
 | **Subagent** (Pi Roam's) | An agent the main agent started, within the same session | A session of its own; a worker, which in Pi Roam is the process that runs a session | `workers` in what `hc__ampi__reach__sessions` answers |
 | **Chief of staff** | The session that reads what stands, answers the owner, hands out work and checks it | A keeper; it does no project itself | |
-| **Keeper** | The session that looks after one topic and delivers | A main agent as such; a manager of people; Pi Roam's keeper, a plugin that keeps things in step with a settings file | |
+| **Keeper** | The session that looks after one Field and delivers | A main agent as such; a manager of people; Pi Roam's keeper, a plugin that keeps things in step with a settings file | |
 | **Team** | A main agent with all its subagents | A group of people; several sessions | |
 | **Swarm** | The subagents of one team whose names share a prefix, such as `audit/api` and `audit/web` | A team: a team can hold several swarms | |
 
@@ -39,13 +39,17 @@ Some names in tools and settings are older than this list. The last column names
 
 | Name | Is | Is not |
 |---|---|---|
+| **Grounds** | One page over everything a person has going, on a map that stays put | A garden, which is about one matter; a task manager |
+| **Field** | One area of life or work on the Grounds, always at the same place | A project |
+| **Plant** | One matter or project in a Field | An ask: a plant can wait for nothing |
+| **Lane** | What one Keeper has before the person in a Field: its asks and reports | The Field |
 | **Garden** | One page an agent writes when it helps: what stands now about one topic | A dashboard; a log |
 | **Gardener** | Whoever writes a garden: the main agent of its session | A keeper as such |
 | **Part** | One piece of a garden: Node, Choice, Claim, Ask or Figure | A page |
-| **Ask** | A question only the owner can answer, with options and a suggestion | A request; a signal |
+| **Ask** | What only the owner can answer or do, in the Grounds or in a garden | A request; a signal |
 | **Request** (Pi Roam's) | An approval that waits in Pi Roam's Inbox | An ask |
 | **Signal** | A fact that may deserve a look: a failed run, a flag, an unread answer | An ask |
-| **Needs you** | AmPi's list of requests and signals, over all sessions | The asks in gardens: Gardens and HC Home count those |
+| **Needs you** | AmPi's list of requests and signals, over all sessions | The asks in the Grounds and in gardens: HC Home counts those |
 | **Gardens** | The app that lists all gardens | |
 
 ## Working together
@@ -68,12 +72,8 @@ Some names in tools and settings are older than this list. The last column names
 | **HyperCarrier** | The whole set of plugins | One of them | |
 | **HC Home** | The page with the chief of staff on top and your apps below | Pi Roam's own Home | `hc.home`, folder `front-door` |
 | **Chief of Staff** | The role to copy, and the clock | | `hc.cos` |
+| **Grounds** | The app with the page, and the tools agents keep it with | | `hc.grounds` |
 | **Garden** | The tool agents write gardens with, and the app Gardens | | `hc.garden` |
 | **AmPi** | The plugin to follow, read and connect sessions | HyperCarrier; the older AmPi server | `hc.ampi` |
 | **Studies** | Measurements over many sessions: time, speed, cache, cost | Diagnostics of one session | `hc.studies` |
 | **Voice Desk** | Running your sessions in a voice call | Dictation | `hc.voice-desk` |
-
-## Being built
-
-Not in this version: the **Grounds**, one page over all topics; a **Field**, one area of life or work on it; and a **plant**,
-one matter or project in a Field. The words are listed here so that nothing else takes them.

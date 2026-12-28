@@ -1,5 +1,7 @@
 // A command that would wait for a person does not. A command that never ends comes back as an error its agent can act on; one with its own timeout keeps it. Real
 // commands under Pi Roam's own bash, with a deadline of a second; then the whole plugin, for what a model is told.
+// First, so that also a direct `node --test` works in a fresh HOME: a test below writes and removes ~/.config/pi/agent-env.sh.
+import "../../../../scripts/test/home.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -21,10 +23,10 @@ const wrapped = (seconds?: number) => {
 
 describe("a command", () => {
 	let folder: string, said = "";
-	const run = async (args: { command: string; timeout?: number }) => {
+	const run = async (args: { command: string; timeout?: number }, home?: string) => {
 		said = "";
 		const api = {
-			env: new NodeExecutionEnv({ cwd: folder }), diagnostic() {},
+			env: new NodeExecutionEnv({ cwd: folder, ...(home === undefined ? {} : { shellEnv: { ...process.env, HOME: home } as Record<string, string> }) }), diagnostic() {},
 			output: (text: string) => { said += text; }, retainedOutput: () => ({ text: said, truncated: false }),
 		} as unknown as ToolExecutionApi;
 		const from = Date.now();
@@ -87,6 +89,20 @@ describe("a command", () => {
 			assert.match(said, /^\/added\/by\/setup:/);
 		} finally {
 			rmSync(setup);
+		}
+	});
+	// Over SSH the command runs under another home than Pi's: an SSH environment is stood in for by one with its own HOME.
+	it("reads the agent-env.sh of the machine it runs on, not that of Pi's own", async () => {
+		const there = join(folder, "home of another machine"), here = join(homedir(), ".config/pi/agent-env.sh");
+		for (const [file, said] of [[here, "here"], [join(there, ".config/pi/agent-env.sh"), "there"]] as const) {
+			mkdirSync(join(file, ".."), { recursive: true });
+			writeFileSync(file, `SETUP=${said}\n`);
+		}
+		try {
+			await run({ command: "echo $SETUP; bash -c 'echo $SETUP'", timeout: 20 }, there);
+			assert.equal(said, "there\nthere\n");
+		} finally {
+			rmSync(here);
 		}
 	});
 	it("that fails by itself fails as before", async () => {

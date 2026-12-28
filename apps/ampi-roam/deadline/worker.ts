@@ -2,8 +2,6 @@
 // exits keeps its agent "working", and every agent that waits for it. An error that arrives puts the agent that ran the command back to work, so nobody else has to watch it. A named timeout stands.
 // Nor does a command wait for an editor, a pager or a password that no person will see: `git rebase --continue`
 // would open one and wait.
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { type Extension, defineExtension } from "@earendil-works/pi-roam/v1/worker";
 import { ampiPlugin } from "../plugin.ts";
 
@@ -29,8 +27,9 @@ const UNATTENDED = {
 	EDITOR: "true",
 	VISUAL: "true",
 	// The machine's own setup of an agent's shell, if there is one (../README.md): when macOS opens Pi Roam at login the PATH is bare,
-	// and no command installed under the home folder is found. Bash passes over a file that is not there.
-	BASH_ENV: join(homedir(), ".config/pi/agent-env.sh"),
+	// and no command installed under the home folder is found. Bash itself puts in HOME, that of the machine the command
+	// runs on, which over SSH is not this one. It passes over a file that is not there.
+	BASH_ENV: "$HOME/.config/pi/agent-env.sh",
 };
 
 type Api = Parameters<Tool["execute"]>[1];

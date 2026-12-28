@@ -41,6 +41,13 @@ export function judgeCompaction({ now, history, failure, misfit }: CompactionFac
 	return judged(problems, { state: last === undefined && history[0]?.result !== "running" ? (now.enabled === undefined ? "unknown" : "unused") : "ok", text });
 }
 
+export function retryText({ tries, limit, all, nextAt }: { tries: number; limit: number; all: number; nextAt?: number | undefined }, at: number): string {
+	const failed = "The last request to the model provider failed";
+	if (nextAt === undefined) return `${failed}. The main agent does not go on by itself${all === 0 ? "" : ` any more, after ${all} attempt${all === 1 ? "" : "s"}`}. Write to it to go on.`;
+	const left = nextAt - at;
+	return `${failed}. The main agent goes on by itself ${left < 60_000 ? "in a minute" : `in about ${lasted(left)}`} (attempt ${tries + 1} of ${limit}).`;
+}
+
 export type Wait = { from: string; to: string; since: number };
 export type TeamFacts = {
 	at: number; main: TeamReport["main"]; mainLastAt?: number | undefined; agents: readonly Agent[]; rows: readonly Row[];
@@ -49,6 +56,8 @@ export type TeamFacts = {
 	/** Which agent's script waits for which agent's answer. */
 	waits: readonly Wait[];
 	paused: boolean;
+	/** Main failed and goes on by itself soon. */
+	retrying?: boolean;
 };
 /** The circles among who waits for whom; no agent in two of them. */
 function circles(waits: readonly Wait[]): string[][] {
@@ -73,7 +82,7 @@ function circles(waits: readonly Wait[]): string[][] {
 	}
 }
 
-export function judgeTeam({ at, main, mainLastAt, agents, rows, gone, waits, paused }: TeamFacts) {
+export function judgeTeam({ at, main, mainLastAt, agents, rows, gone, waits, paused, retrying }: TeamFacts) {
 	const problems: Problem[] = [];
 	const open = rows.filter(({ state }) => state !== "done" && state !== "failed");
 	const quiet = (...since: (number | undefined)[]) => at - Math.max(0, ...since.map((one) => one ?? 0));
@@ -117,7 +126,7 @@ export function judgeTeam({ at, main, mainLastAt, agents, rows, gone, waits, pau
 	const working = agents.filter(({ run }) => run === "working").length;
 	const rest = quiet(mainLastAt, ...agents.map(({ lastAt }) => lastAt), ...rows.map(({ updatedAt }) => updatedAt));
 	// First, because it explains the others.
-	if (open.length > 0 && working === 0 && main !== "working" && main !== undefined && rest > LIMITS.graceMs)
+	if (open.length > 0 && working === 0 && !retrying && main !== "working" && main !== undefined && rest > LIMITS.graceMs)
 		problems.unshift({
 			code: "at-rest",
 			text: `${open.length} unfinished ${open.length === 1 ? "row" : "rows"}, and no agent has worked for ${lasted(rest)}. ${main === "stopped"
